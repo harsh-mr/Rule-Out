@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RuleOut Demo Search Page (Cars &amp; Apartments)</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f1f5f9;
+      color: #0f172a;
+    }
+    header {
+      background: #ffffff;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 16px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand { font-size: 18px; font-weight: 800; }
+    .sub { font-size: 13px; color: #475569; margin-top: 2px; }
+    .tabs { display: flex; gap: 8px; }
+    .tab-btn {
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: #0f172a;
+      color: #ffffff;
+      border-color: #0f172a;
+    }
+    main {
+      max-width: 1120px;
+      margin: 24px auto;
+      padding: 0 20px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: 18px;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+    }
+    .thumb {
+      height: 155px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 40px;
+      background: linear-gradient(135deg, #e2e8f0, #cbd5e1);
+    }
+    .card-body { padding: 14px; }
+    .price { font-size: 18px; font-weight: 800; color: #0f172a; }
+    .card h3 { margin: 6px 0; font-size: 15px; line-height: 1.35; }
+    .card h3 a { color: #1d4ed8; text-decoration: none; }
+    .card h3 a:hover { text-decoration: underline; }
+    .meta { font-size: 13px; color: #475569; }
+    .load-more-wrap {
+      text-align: center;
+      margin-top: 24px;
+    }
+    .btn-load {
+      border: none;
+      background: #2563eb;
+      color: #ffffff;
+      padding: 11px 20px;
+      border-radius: 10px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <div class="brand">DemoSearch — Used Cars &amp; Apartments</div>
+      <div class="sub">Enable RuleOut on this page, then hover any card to test Hide, Note, Save, or "Load more" infinite scroll.</div>
+    </div>
+    <div class="tabs">
+      <button type="button" class="tab-btn active" data-mode="cars">Used Cars</button>
+      <button type="button" class="tab-btn" data-mode="apartments">Apartments</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="grid" id="listings-grid"></div>
+    <div class="load-more-wrap">
+      <button type="button" class="btn-load" id="btn-load-more">Load more listings (test infinite scroll)</button>
+    </div>
+  </main>
+
+  <script>
+    const DATA = {
+      cars: [
+        { id: 'car-101', icon: '🚙', price: '$18,950', title: '2021 Mazda CX-5 Touring AWD', meta: '41,200 mi · Clean Title · Oakdale Motors', href: '?listingId=car-101&utm_source=search&pos=1' },
+        { id: 'car-102', icon: '🚗', price: '$14,200', title: '2019 Honda Civic LX Sedan', meta: '68,500 mi · Rebuilt Title · QuickAuto', href: '?listingId=car-102&utm_source=search&pos=2' },
+        { id: 'car-103', icon: '🛻', price: '$24,800', title: '2022 Subaru Outback Premium', meta: '33,100 mi · 1 Owner · Westside Auto', href: '?listingId=car-103&utm_source=search&pos=3' },
+        { id: 'car-104', icon: '🚘', price: '$16,490', title: '2020 Toyota Corolla SE Hybrid', meta: '52,000 mi · Clean Carfax · City Cars', href: '?listingId=car-104&utm_source=search&pos=4' }
+      ],
+      apartments: [
+        { id: 'apt-201', icon: '🏢', price: '$2,150/mo', title: '2BR Sunny Loft near Transit Stop', meta: '890 sq ft · Laundry in unit · No pets', href: '?listingId=apt-201&ref=srp&rank=1' },
+        { id: 'apt-202', icon: '🏠', price: '$1,890/mo', title: '1BR Garden Unit with Patio', meta: '650 sq ft · Street parking only', href: '?listingId=apt-202&ref=srp&rank=2' },
+        { id: 'apt-203', icon: '🏙️', price: '$2,450/mo', title: '2BR Corner Apartment + Garage Spot', meta: '1,020 sq ft · Dishwasher · AC included', href: '?listingId=apt-203&ref=srp&rank=3' },
+        { id: 'apt-204', icon: '🏡', price: '$1,750/mo', title: 'Studio Downtown (Top Floor)', meta: '480 sq ft · Broker fee applies', href: '?listingId=apt-204&ref=srp&rank=4' }
+      ]
+    };
+
+    let currentMode = 'cars';
+    let extraCount = 0;
+
+    function createCard(item) {
+      const article = document.createElement('article');
+      article.className = 'card';
+      article.innerHTML = `
+        <div class="thumb">${item.icon}</div>
+        <div class="card-body">
+          <div class="price">${item.price}</div>
+          <h3><a href="${item.href}">${item.title}</a></h3>
+          <div class="meta">${item.meta}</div>
+        </div>
+      `;
+      return article;
+    }
+
+    function renderInitial() {
+      const grid = document.getElementById('listings-grid');
+      grid.innerHTML = '';
+      DATA[currentMode].forEach((item) => grid.appendChild(createCard(item)));
+    }
+
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentMode = btn.dataset.mode;
+        extraCount = 0;
+        renderInitial();
+      });
+    });
+
+    document.getElementById('btn-load-more').addEventListener('click', () => {
+      extraCount += 1;
+      const grid = document.getElementById('listings-grid');
+      const id = `${currentMode}-extra-${extraCount}`;
+      grid.appendChild(createCard({
+        id,
+        icon: currentMode === 'cars' ? '🚕' : '🏘️',
+        price: currentMode === 'cars' ? `$${15 + extraCount},900` : `$${1900 + extraCount * 50}/mo`,
+        title: currentMode === 'cars' ? `2020 Hyundai Tucson SEL (#${extraCount})` : `Newly Loaded 1BR Apartment (#${extraCount})`,
+        meta: 'Dynamically appended listing (tests MutationObserver)',
+        href: `?listingId=${id}&pos=${extraCount + 10}`
+      }));
+    });
+
+    renderInitial();
+  </script>
+</body>
+</html>

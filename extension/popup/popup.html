@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RuleOut</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="top-bar">
+    <div class="brand">
+      <img src="../icons/icon32.png" alt="RuleOut" width="22" height="22" />
+      <div>
+        <div class="brand-name">RuleOut</div>
+        <div class="brand-sub" id="stats-line">0 saved · 0 hidden</div>
+      </div>
+    </div>
+    <button type="button" id="btn-mark-page" class="btn-ghost" title="Save or note the current page URL">+ Note URL</button>
+  </header>
+
+  <section class="site-card" id="site-card">
+    <div class="site-row">
+      <div>
+        <div class="site-label">Current website</div>
+        <div class="site-domain" id="current-domain">Checking tab...</div>
+      </div>
+      <div class="site-actions" id="site-actions"></div>
+    </div>
+    <div class="site-hint" id="site-hint"></div>
+  </section>
+
+  <section class="controls-bar">
+    <label class="ctrl-item" title="Choose whether hidden listings fade out or disappear completely">
+      <span>Hidden:</span>
+      <select id="sel-hide-mode">
+        <option value="dim">Dim &amp; badge</option>
+        <option value="collapse">Collapse away</option>
+      </select>
+    </label>
+    <label class="ctrl-item" title="Choose when Hide/Note/Save buttons appear on cards">
+      <span>Buttons:</span>
+      <select id="sel-buttons-mode">
+        <option value="hover">On hover</option>
+        <option value="always">Always</option>
+      </select>
+    </label>
+    <label class="ctrl-toggle" title="Temporarily reveal collapsed listings on the page">
+      <input type="checkbox" id="chk-peek" />
+      <span>Peek</span>
+    </label>
+  </section>
+
+  <nav class="tabs" role="tablist">
+    <button type="button" class="tab active" data-tab="saved">Saved <span class="badge" id="cnt-saved">0</span></button>
+    <button type="button" class="tab" data-tab="hidden">Hidden <span class="badge" id="cnt-hidden">0</span></button>
+    <button type="button" class="tab" data-tab="manage">Notes &amp; Sites</button>
+  </nav>
+
+  <div class="search-wrap" id="search-wrap">
+    <input type="search" id="search-input" placeholder="Search title, note, price, or site..." />
+    <select id="filter-domain">
+      <option value="">All sites</option>
+    </select>
+  </div>
+
+  <main class="list-area" id="list-area"></main>
+
+  <footer class="footer-bar">
+    <button type="button" id="btn-export-csv" class="btn-small">Export CSV</button>
+    <button type="button" id="btn-export-json" class="btn-small">Backup JSON</button>
+    <label class="btn-small import-label">
+      Import JSON
+      <input type="file" id="input-import-json" accept="application/json,.json" hidden />
+    </label>
+  </footer>
+
+  <script src="../shared/listing-utils.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
