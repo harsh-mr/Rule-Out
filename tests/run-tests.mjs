@@ -189,6 +189,28 @@ test('canonicalizes Shopify storefront product URLs across collections', () => {
   assert.equal(fromCollection.key, direct.key);
 });
 
+test('unwraps sponsored redirect URLs (Amazon /sspa/click, /gp/slredirect, Walmart /sp/track)', () => {
+  const amzOrganic = Utils.normalizeListingUrl('https://www.amazon.com/dp/B09V3KXJPB');
+  const amzSspa = Utils.normalizeListingUrl(
+    'https://www.amazon.com/sspa/click?ie=UTF8&spc=abc&url=%2FSony-Headphones%2Fdp%2FB09V3KXJPB%2Fref%3Dsr_1_1_sspa'
+  );
+  const amzSl = Utils.normalizeListingUrl(
+    'https://www.amazon.com/gp/slredirect/picassoRedirect.html?ie=UTF8&url=%2Fdp%2FB09V3KXJPB'
+  );
+  assert.equal(amzSspa.key, amzOrganic.key);
+  assert.equal(amzSl.key, amzOrganic.key);
+
+  const wmOrganic = Utils.normalizeListingUrl('https://www.walmart.com/ip/1752657021');
+  const wmAd = Utils.normalizeListingUrl(
+    'https://www.walmart.com/sp/track?bt=1&rd=https%3A%2F%2Fwww.walmart.com%2Fip%2FApple-AirPods%2F1752657021%3Fathbdg%3DL1100'
+  );
+  assert.equal(wmAd.key, wmOrganic.key);
+
+  // Non-redirect path with a url param should NOT be unwrapped
+  const nonRedirect = Utils.normalizeListingUrl('https://example.com/listing/42?url=https%3A%2F%2Fother.com%2Ffoo');
+  assert.equal(nonRedirect.domain, 'example.com');
+});
+
 test('site registry covers 300+ unique sites with valid schemas and zero domain duplicates', () => {
   const stats = Sites.getStats();
   assert.ok(stats.totalSites >= 300, `Expected >= 300 sites, got ${stats.totalSites}`);

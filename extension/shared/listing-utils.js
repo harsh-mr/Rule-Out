@@ -67,10 +67,41 @@
     return TRACKING_PARAM_PREFIXES.some((prefix) => k.startsWith(prefix));
   }
 
+  const REDIRECT_PATH_RE = /\/(?:sspa\/click|gp\/slredirect|sp\/track|adclick|aclk|click|redirect|out|clck)\b/i;
+  const REDIRECT_PARAMS = ['url', 'rd', 'redirect', 'redirect_url', 'adurl', 'target', 'dest', 'destination', 'u'];
+
+  function unwrapRedirectUrl(urlObj, depth) {
+    const level = depth || 0;
+    if (level >= 2 || !urlObj || !REDIRECT_PATH_RE.test(urlObj.pathname)) {
+      return urlObj;
+    }
+
+    for (const param of REDIRECT_PARAMS) {
+      const candidate = urlObj.searchParams.get(param);
+      if (!candidate) continue;
+      const trimmed = candidate.trim();
+      if (!trimmed) continue;
+      // Only follow absolute http(s) URLs or root-relative paths
+      if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) {
+        try {
+          const next = new URL(trimmed, urlObj.origin);
+          if (next.protocol === 'http:' || next.protocol === 'https:') {
+            return unwrapRedirectUrl(next, level + 1);
+          }
+        } catch {
+          // Ignore malformed redirect target
+        }
+      }
+    }
+
+    return urlObj;
+  }
+
   /**
    * Produces a stable canonical key and clean URL for a listing across searches,
-   * tracking parameters, and layout shifts. Supports 300+ built-in site profiles,
-   * major e-commerce storefront engines (Shopify, WooCommerce, etc.), and any website generically.
+   * tracking parameters, sponsored redirects, and layout shifts. Supports 300+ built-in
+   * site profiles, major e-commerce storefront engines (Shopify, WooCommerce, etc.),
+   * and any website generically.
    */
   function normalizeListingUrl(rawUrl, baseUrl) {
     if (!rawUrl) return null;
@@ -83,6 +114,10 @@
 
     if (!['http:', 'https:', 'file:'].includes(urlObj.protocol)) {
       return null;
+    }
+
+    if (urlObj.protocol !== 'file:') {
+      urlObj = unwrapRedirectUrl(urlObj, 0);
     }
 
     const host = urlObj.hostname.toLowerCase().replace(/^www\./, '');

@@ -84,38 +84,43 @@ try {
   // Wait for demo cards to render
   await new Promise((r) => setTimeout(r, 400));
 
-  // Mock chrome.storage.local & chrome.runtime just like the extension environment, then inject RuleOut
-  const bootCode = `
-    (() => {
-      const store = { items: {}, settings: { hideMode: 'dim', peekHidden: false, showButtonsMode: 'hover' }, customSelectors: {} };
-      const listeners = [];
-      window.chrome = {
-        storage: {
-          local: {
-            get: async (keys) => {
-              const out = {};
-              for (const k of keys) out[k] = store[k];
-              return out;
+  // Helper to inject mocked chrome.storage.local + RuleOut scripts (with optional persisted store)
+  async function injectRuleOut(initialStore) {
+    const bootCode = `
+      (() => {
+        const store = ${JSON.stringify(initialStore || { items: {}, settings: { hideMode: 'dim', peekHidden: false, showButtonsMode: 'hover' }, customSelectors: {} })};
+        window.__ruleOutMockStore = store;
+        const listeners = [];
+        window.chrome = {
+          storage: {
+            local: {
+              get: async (keys) => {
+                const out = {};
+                for (const k of keys) out[k] = store[k];
+                return out;
+              },
+              set: async (patch) => {
+                Object.assign(store, patch);
+                listeners.forEach((fn) => fn({ items: { newValue: store.items } }, 'local'));
+              }
             },
-            set: async (patch) => {
-              Object.assign(store, patch);
-              listeners.forEach((fn) => fn({ items: { newValue: store.items } }, 'local'));
-            }
+            onChanged: { addListener: (fn) => listeners.push(fn) }
           },
-          onChanged: { addListener: (fn) => listeners.push(fn) }
-        },
-        runtime: { onMessage: { addListener: () => {} } }
-      };
-      const style = document.createElement('style');
-      style.textContent = ${JSON.stringify(contentCss)};
-      document.head.appendChild(style);
-    })();
-  `;
-  await evalJs(bootCode);
-  await evalJs(sitesJs);
-  await evalJs(utilsJs);
-  await evalJs(contentJs);
-  await new Promise((r) => setTimeout(r, 150));
+          runtime: { onMessage: { addListener: () => {} } }
+        };
+        const style = document.createElement('style');
+        style.textContent = ${JSON.stringify(contentCss)};
+        document.head.appendChild(style);
+      })();
+    `;
+    await evalJs(bootCode);
+    await evalJs(sitesJs);
+    await evalJs(utilsJs);
+    await evalJs(contentJs);
+    await new Promise((r) => setTimeout(r, 150));
+  }
+
+  await injectRuleOut();
 
   // Verify every single built-in site & platform CSS selector parses cleanly in Chromium
   const selectorReport = await evalJs(`
@@ -185,6 +190,82 @@ try {
   const newCount = await evalJs('document.querySelectorAll(".lk-card-host").length');
   assert.equal(newCount, 5, 'MutationObserver should attach controls to newly appended card');
   console.log(`✓ MutationObserver detected dynamically loaded card (total: ${newCount})`);
+
+  // Test React/Next.js in-place DOM card recycling (href changed without replacing card element)
+  const recycleResult = await evalJs(`
+    (async () => {
+      const card0 = document.querySelectorAll('.lk-card-host')[0];
+      const origKey = card0.dataset.lkKey;
+      const anchor = card0.querySelector('a[href]');
+      const origHref = anchor.getAttribute('href');
+
+      // Mutate href in-place to a brand-new listing (simulating SPA re-search reusing DOM node)
+      anchor.setAttribute('href', '/listing/recycled-item-999?utm_source=research');
+      await new Promise((r) => setTimeout(r, 380));
+
+      const afterSwapKey = card0.dataset.lkKey;
+      const afterSwapSaveBtn = card0.querySelector('.lk-btn-save').textContent;
+
+      // Click Hide on the recycled card — must hide the NEW key, NOT origKey!
+      card0.querySelector('.lk-btn-hide').click();
+      await new Promise((r) => setTimeout(r, 150));
+
+      const newIsHidden = Boolean(window.__ruleOutMockStore.items[afterSwapKey]?.hidden);
+      const origStillNotHidden = !window.__ruleOutMockStore.items[origKey]?.hidden;
+
+      // Restore original href to keep persisted state clean for reload check
+      anchor.setAttribute('href', origHref);
+      await new Promise((r) => setTimeout(r, 380));
+
+      return { origKey, afterSwapKey, afterSwapSaveBtn, newIsHidden, origStillNotHidden };
+    })()
+  `);
+  assert.notEqual(recycleResult.afterSwapKey, recycleResult.origKey, 'Recycled card should update its canonical key');
+  assert.equal(recycleResult.afterSwapSaveBtn, 'Save', 'Recycled card should clear previous listing Save state');
+  assert.equal(recycleResult.newIsHidden, true, 'Hide click on recycled card must hide the new listing');
+  assert.equal(recycleResult.origStillNotHidden, true, 'Hide click on recycled card must NOT mutate previous listing');
+  console.log('✓ In-place DOM card recycling updates state and click handlers cleanly');
+
+  // Test SPA pushState navigation to a saved listing detail URL triggers detail pill
+  const spaPillText = await evalJs(`
+    (async () => {
+      const savedUrl = document.querySelectorAll('.lk-card-host')[0].querySelector('a[href]').getAttribute('href');
+      history.pushState({}, '', savedUrl);
+      // Simulate SPA updating page content after pushState
+      const marker = document.createElement('div');
+      marker.textContent = 'Detail view loaded';
+      document.body.appendChild(marker);
+      await new Promise((r) => setTimeout(r, 350));
+      const pill = document.getElementById('lk-detail-pill');
+      return pill ? pill.textContent : '';
+    })()
+  `);
+  assert.match(spaPillText, /Shortlisted/);
+  assert.match(spaPillText, /Top pick/);
+  console.log('✓ SPA pushState navigation automatically renders detail reminder pill');
+
+  // Test full page refresh / re-search with different query params using persisted storage
+  const persistedStore = await evalJs('window.__ruleOutMockStore');
+  await cdp('Page.navigate', { url: `http://127.0.0.1:${port}/search?q=honda&page=3&sort=price&utm_source=again` });
+  await new Promise((r) => setTimeout(r, 450));
+  await injectRuleOut(persistedStore);
+
+  const afterReload = await evalJs(`
+    (() => {
+      const cards = document.querySelectorAll('.lk-card-host');
+      return {
+        count: cards.length,
+        card0Save: cards[0]?.querySelector('.lk-btn-save')?.textContent,
+        card0Note: cards[0]?.querySelector('.lk-note-text')?.textContent,
+        card1Dimmed: cards[1]?.classList.contains('lk-card-dimmed')
+      };
+    })()
+  `);
+  assert.equal(afterReload.count, 4);
+  assert.equal(afterReload.card0Save, 'Saved ★');
+  assert.match(afterReload.card0Note, /Top pick/);
+  assert.equal(afterReload.card1Dimmed, true);
+  console.log('✓ Hidden, Saved, and Note states persist cleanly across full page reload & new search query');
 
   console.log('\nAll browser integration checks passed!');
 } finally {

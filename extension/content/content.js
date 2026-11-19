@@ -30,6 +30,8 @@
   let scanTimer = null;
   let pickerActive = false;
   let pickerHoveredEl = null;
+  let lastKnownUrl = location.href;
+  const cardMetaMap = new WeakMap();
 
   function getCurrentDomain() {
     return Utils.getRootDomain(location.hostname) || 'local-file';
@@ -127,7 +129,14 @@
   }
 
   function extractCardMetadata(card, anchor) {
-    const normalized = Utils.normalizeListingUrl(anchor.href, location.href);
+    let normalized = Utils.normalizeListingUrl(anchor.href, location.href);
+    const asinAttr = card.getAttribute && card.getAttribute('data-asin');
+    if (asinAttr && /^[A-Z0-9]{10}$/i.test(asinAttr.trim())) {
+      const domain = getCurrentDomain();
+      if (domain.startsWith('amazon.') && (!normalized || !normalized.key.includes(':asin:'))) {
+        normalized = Utils.normalizeListingUrl(`${location.origin}/dp/${asinAttr.trim().toUpperCase()}`, location.href);
+      }
+    }
     if (!normalized) return null;
 
     // Clone text safely without injected RuleOut nodes
@@ -270,6 +279,7 @@
 
     card.classList.add('lk-card-host');
     card.dataset.lkKey = meta.key;
+    cardMetaMap.set(card, meta);
 
     let toolbar = card.querySelector(':scope > .lk-toolbar');
     if (!toolbar) {
@@ -289,17 +299,23 @@
       };
 
       toolbar.querySelector('.lk-btn-hide').addEventListener('click', stopAndRun(() => {
-        const current = state.items[meta.key];
-        saveItem({ ...meta, hidden: !(current && current.hidden) });
+        const latest = cardMetaMap.get(card);
+        if (!latest) return;
+        const current = state.items[latest.key];
+        saveItem({ ...latest, hidden: !(current && current.hidden) });
       }));
 
       toolbar.querySelector('.lk-btn-note').addEventListener('click', stopAndRun(() => {
-        openNoteModal(meta);
+        const latest = cardMetaMap.get(card);
+        if (!latest) return;
+        openNoteModal(latest);
       }));
 
       toolbar.querySelector('.lk-btn-save').addEventListener('click', stopAndRun(() => {
-        const current = state.items[meta.key];
-        saveItem({ ...meta, saved: !(current && current.saved) });
+        const latest = cardMetaMap.get(card);
+        if (!latest) return;
+        const current = state.items[latest.key];
+        saveItem({ ...latest, saved: !(current && current.saved) });
       }));
 
       card.appendChild(toolbar);
@@ -364,7 +380,8 @@
         noteBadge.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
-          openNoteModal(meta);
+          const latest = cardMetaMap.get(card);
+          if (latest) openNoteModal(latest);
         });
         card.appendChild(noteBadge);
       }
@@ -764,10 +781,23 @@
     if (scanTimer) clearTimeout(scanTimer);
     scanTimer = setTimeout(() => {
       applyToAllCards();
+      if (location.href !== lastKnownUrl) {
+        lastKnownUrl = location.href;
+        renderDetailPill();
+      }
     }, 250);
   }
 
+  function handleUrlChange() {
+    if (location.href !== lastKnownUrl) {
+      lastKnownUrl = location.href;
+      renderDetailPill();
+    }
+    scheduleScan();
+  }
+
   window.__ruleOutRefresh = async () => {
+    lastKnownUrl = location.href;
     await loadState();
     applyToAllCards();
     renderDetailPill();
@@ -824,11 +854,24 @@
     applyToAllCards();
     renderDetailPill();
 
+    window.addEventListener('popstate', handleUrlChange);
+    window.addEventListener('hashchange', handleUrlChange);
+
     const observer = new MutationObserver((mutations) => {
       for (const m of mutations) {
-        if (m.addedNodes && m.addedNodes.length > 0) {
+        if (m.type === 'attributes') {
+          if (m.target && !isInsideChromeUi(m.target)) {
+            scheduleScan();
+            break;
+          }
+        } else if (m.addedNodes && m.addedNodes.length > 0) {
           const onlyOurs = Array.from(m.addedNodes).every(
-            (n) => n.nodeType === 1 && (n.classList?.contains('lk-toolbar') || n.classList?.contains('lk-note-badge') || n.id?.startsWith('lk-'))
+            (n) => n.nodeType === 1 && (
+              n.classList?.contains('lk-toolbar') ||
+              n.classList?.contains('lk-note-badge') ||
+              n.classList?.contains('lk-hidden-banner') ||
+              n.id?.startsWith('lk-')
+            )
           );
           if (!onlyOurs) {
             scheduleScan();
@@ -839,7 +882,12 @@
     });
 
     if (document.body) {
-      observer.observe(document.body, { childList: true, subtree: true });
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['href', 'data-asin', 'data-item-id', 'data-listing-id']
+      });
     }
   })();
 })();

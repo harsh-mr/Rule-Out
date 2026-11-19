@@ -139,15 +139,18 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-  if (changeInfo.status === 'complete' && tab && tab.url) {
+  if ((changeInfo.status === 'complete' || changeInfo.url) && tab && tab.url) {
     await updateBadgeForTab(tab);
-    // Ensure script runs even on freshly granted origins or SPA navigations
+    // Ensure script runs even on freshly granted origins or SPA pushState navigations
     const pattern = RuleOutUtils.toOriginPattern(tab.url);
     if (pattern) {
       try {
         const hasPerm = await chrome.permissions.contains({ origins: [pattern] });
         if (hasPerm) {
-          await ensureInjected(tabId);
+          const injected = await ensureInjected(tabId);
+          if (injected && changeInfo.url) {
+            chrome.tabs.sendMessage(tabId, { type: 'RULEOUT_REAPPLY' }).catch(() => {});
+          }
         }
       } catch {
         // Ignore
