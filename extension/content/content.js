@@ -10,23 +10,8 @@
   window.__ruleOutInitialized = true;
 
   const Utils = window.RuleOutUtils;
+  const Sites = window.RuleOutSites || null;
   if (!Utils) return;
-
-  const SITE_CARD_HINTS = {
-    'zillow.com': 'article[data-test="property-card"], ul[class*="photo-cards"] > li > div > article, li[class*="ListItem"]',
-    'apartments.com': 'article.placard, li.mortar-wrapper',
-    'redfin.com': '.HomeCardContainer, [data-rf-test-id="home-card"]',
-    'cars.com': '.vehicle-card, spark-card.vehicle-card',
-    'cargurus.com': '[data-cg-ft="car-blade"], [data-testid="srp-tile"], .car-blade',
-    'autotrader.com': '[data-cmp="inventoryListing"], .inventory-listing',
-    'craigslist.org': 'li.cl-search-result, .result-row, .gallery-card',
-    'ebay.com': 'li.s-item, li.s-card',
-    'amazon.com': '[data-component-type="s-search-result"]',
-    'etsy.com': '[data-listing-id], .v2-listing-card',
-    'indeed.com': '.job_seen_beacon, li.css-5lfssm',
-    'linkedin.com': '.jobs-search-results__list-item, li[data-occludable-job-id]',
-    'airbnb.com': '[itemprop="itemListElement"], [data-testid="card-container"]'
-  };
 
   const PRESET_TAGS = [
     'Too expensive',
@@ -111,7 +96,12 @@
         return false;
       }
       const text = (a.textContent || '').trim().toLowerCase();
-      if (['save', 'favorite', 'compare', 'share', 'report', 'hide'].includes(text)) return false;
+      if ([
+        'save', 'favorite', 'compare', 'share', 'report', 'hide',
+        'quick view', 'add to cart', 'add to bag', 'wishlist', 'buy now'
+      ].includes(text)) {
+        return false;
+      }
       return true;
     });
 
@@ -129,7 +119,9 @@
     if (textLen >= 8 && textLen <= 140) score += 20;
     if (a.querySelector('img')) score += 10;
     const href = a.getAttribute('href') || '';
-    if (/\/(item|listing|dp|itm|vehicledetail|homedetails|job|viewjob|product|p\/)/i.test(href)) score += 30;
+    if (/\/(item|items|listing|listings|dp|itm|ip|pd|p|product|products|sku|offer|deal|buy|shop|rooms|hotel|property|home|homedetails|vehicledetail|vehicle|car|job|jobs|viewjob|app|game|event)\b/i.test(href)) {
+      score += 30;
+    }
     if (href.length > 12) score += 5;
     return score;
   }
@@ -195,15 +187,32 @@
       }
     }
 
-    // 2. Site hints (also handles amazon.* / craigslist.* subdomains)
-    const hintKey = Object.keys(SITE_CARD_HINTS).find((k) => domain === k || domain.startsWith(k.split('.')[0] + '.'));
-    if (hintKey) {
-      try {
-        document.querySelectorAll(SITE_CARD_HINTS[hintKey]).forEach((el) => {
-          if (!isInsideChromeUi(el)) candidates.add(el);
-        });
-      } catch {
-        // Ignore
+    // 2. Built-in site registry selectors (300+ sites) & storefront platform adapters (Shopify, WooCommerce, etc.)
+    if (Sites && typeof Sites.getCardSelectorsForDomain === 'function') {
+      const { siteSelector, platformSelectors } = Sites.getCardSelectorsForDomain(location.hostname, domain);
+      if (siteSelector) {
+        try {
+          document.querySelectorAll(siteSelector).forEach((el) => {
+            if (!isInsideChromeUi(el)) candidates.add(el);
+          });
+        } catch {
+          // Ignore invalid selector
+        }
+      }
+      if (candidates.size === 0 && platformSelectors && platformSelectors.length > 0) {
+        for (const pSel of platformSelectors) {
+          try {
+            document.querySelectorAll(pSel).forEach((el) => {
+              if (isInsideChromeUi(el)) return;
+              const rect = el.getBoundingClientRect();
+              if (rect.width >= 110 && rect.height >= 60 && rect.height <= 950) {
+                candidates.add(el);
+              }
+            });
+          } catch {
+            // Ignore invalid selector
+          }
+        }
       }
     }
 

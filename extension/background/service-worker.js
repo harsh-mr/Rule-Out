@@ -1,4 +1,4 @@
-importScripts('../shared/listing-utils.js');
+importScripts('../shared/site-registry.js', '../shared/listing-utils.js');
 
 const SCRIPT_ID = 'ruleout-universal-script';
 const CONTEXT_MENU_ID = 'ruleout-mark-listing';
@@ -28,7 +28,7 @@ async function syncRegisteredContentScripts() {
         {
           id: SCRIPT_ID,
           matches: origins,
-          js: ['shared/listing-utils.js', 'content/content.js'],
+          js: ['shared/site-registry.js', 'shared/listing-utils.js', 'content/content.js'],
           css: ['content/content.css'],
           runAt: 'document_idle',
           persistAcrossSessions: true
@@ -55,7 +55,7 @@ async function ensureInjected(tabId) {
     });
     await chrome.scripting.executeScript({
       target: { tabId },
-      files: ['shared/listing-utils.js', 'content/content.js']
+      files: ['shared/site-registry.js', 'shared/listing-utils.js', 'content/content.js']
     });
     return true;
   } catch (err) {

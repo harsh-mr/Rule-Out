@@ -6,6 +6,7 @@ import path from 'node:path';
 
 const rootDir = path.resolve('.');
 const demoHtml = fs.readFileSync(path.join(rootDir, 'demo/demo-listings.html'), 'utf8');
+const sitesJs = fs.readFileSync(path.join(rootDir, 'extension/shared/site-registry.js'), 'utf8');
 const utilsJs = fs.readFileSync(path.join(rootDir, 'extension/shared/listing-utils.js'), 'utf8');
 const contentCss = fs.readFileSync(path.join(rootDir, 'extension/content/content.css'), 'utf8');
 const contentJs = fs.readFileSync(path.join(rootDir, 'extension/content/content.js'), 'utf8');
@@ -111,9 +112,38 @@ try {
     })();
   `;
   await evalJs(bootCode);
+  await evalJs(sitesJs);
   await evalJs(utilsJs);
   await evalJs(contentJs);
   await new Promise((r) => setTimeout(r, 150));
+
+  // Verify every single built-in site & platform CSS selector parses cleanly in Chromium
+  const selectorReport = await evalJs(`
+    (() => {
+      const invalid = [];
+      for (const s of window.RuleOutSites.SITES) {
+        try {
+          document.querySelectorAll(s.cards);
+        } catch (err) {
+          invalid.push({ name: s.name, selector: s.cards, error: String(err) });
+        }
+      }
+      for (const p of window.RuleOutSites.PLATFORM_ADAPTERS) {
+        try {
+          document.querySelectorAll(p.cards);
+        } catch (err) {
+          invalid.push({ name: p.name, selector: p.cards, error: String(err) });
+        }
+      }
+      return {
+        totalSites: window.RuleOutSites.SITES.length,
+        totalPlatforms: window.RuleOutSites.PLATFORM_ADAPTERS.length,
+        invalid
+      };
+    })()
+  `);
+  assert.deepEqual(selectorReport.invalid, [], `Invalid CSS selectors: ${JSON.stringify(selectorReport.invalid)}`);
+  console.log(`✓ Validated CSS selectors in Chromium for all ${selectorReport.totalSites} sites + ${selectorReport.totalPlatforms} platforms`);
 
   const cardCount = await evalJs('document.querySelectorAll(".lk-card-host").length');
   assert.equal(cardCount, 4, 'Should auto-detect all 4 initial listing cards');

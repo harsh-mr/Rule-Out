@@ -106,8 +106,9 @@
 
     const norm = Utils.normalizeListingUrl(url);
     const domain = (norm && norm.domain) || new URL(url).hostname;
+    const siteInfo = typeof Utils.getSiteInfo === 'function' ? Utils.getSiteInfo(url) : null;
     const pattern = Utils.toOriginPattern(url);
-    els.currentDomain.textContent = domain;
+    els.currentDomain.textContent = siteInfo ? `${siteInfo.name} (${domain})` : domain;
 
     if (!pattern) {
       els.siteActions.innerHTML = '';
@@ -122,7 +123,9 @@
         <button type="button" class="btn-secondary" id="btn-pick-card" title="Click a listing card if this site isn't auto-detected">Pick Card</button>
         <button type="button" class="btn-danger-link" id="btn-disable-site">Disable</button>
       `;
-      els.siteHint.textContent = `Active on ${domain}. Hover any listing for Hide / Note / Save, or click Pick Card on unusual layouts.`;
+      els.siteHint.textContent = siteInfo
+        ? `Built-in ${siteInfo.categoryLabel} support active on ${siteInfo.name}. Hover any listing for Hide / Note / Save.`
+        : `Active on ${domain}. Hover any listing for Hide / Note / Save, or click Pick Card on unusual layouts.`;
 
       document.getElementById('btn-pick-card').onclick = startPickerFlow;
       document.getElementById('btn-disable-site').onclick = async () => {
@@ -133,7 +136,9 @@
       };
     } else {
       els.siteActions.innerHTML = `<button type="button" class="btn-primary" id="btn-enable-site">Enable on ${escapeHtml(domain)}</button>`;
-      els.siteHint.textContent = 'Privacy-first: RuleOut only runs on websites you explicitly enable.';
+      els.siteHint.textContent = siteInfo
+        ? `Built-in ${siteInfo.categoryLabel} support ready for ${siteInfo.name}. Enable to activate on this site.`
+        : 'Privacy-first: RuleOut only runs on websites you explicitly enable.';
 
       document.getElementById('btn-enable-site').onclick = async () => {
         const granted = await chrome.permissions.request({ origins: [pattern] });
@@ -331,6 +336,16 @@
         };
         els.listArea.appendChild(row);
       });
+    }
+
+    if (window.RuleOutSites && typeof window.RuleOutSites.getStats === 'function') {
+      const stats = window.RuleOutSites.getStats();
+      const catCount = Object.keys(stats.categories || {}).length;
+      const summary = document.createElement('div');
+      summary.className = 'empty-state';
+      summary.style.marginTop = '10px';
+      summary.innerHTML = `<strong>Built-in coverage:</strong> ${stats.totalSites} major sites across ${catCount} categories, plus ${stats.totalPlatforms} storefront engines (Shopify, WooCommerce, Magento, BigCommerce, Schema.org) and universal auto-detection.`;
+      els.listArea.appendChild(summary);
     }
   }
 

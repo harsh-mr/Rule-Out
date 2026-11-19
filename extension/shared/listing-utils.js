@@ -1,28 +1,51 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
+    let sites = null;
+    try {
+      sites = require('./site-registry.js');
+    } catch {
+      sites = null;
+    }
+    module.exports = factory(sites);
   } else {
-    root.RuleOutUtils = factory();
+    root.RuleOutUtils = factory(root.RuleOutSites || null);
   }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (Sites) {
   'use strict';
 
-  const TRACKING_PARAM_PREFIXES = ['utm_', 'hsa_', 'mc_', 'pk_', 'mtm_', 'vero_', 'oly_'];
+  const TRACKING_PARAM_PREFIXES = [
+    'utm_', 'hsa_', 'mc_', 'pk_', 'mtm_', 'vero_', 'oly_',
+    'pd_rd_', 'pf_rd_', 'ath', 'aff_', 'spm_'
+  ];
   const TRACKING_PARAMS = new Set([
     'fbclid', 'gclid', 'dclid', 'gbraid', 'wbraid', 'msclkid', 'yclid',
+    'ttclid', 'twclid', 'li_fat_id', 'epik', 'irgwc', 'irclickid', 'cjevent',
     'ref', 'ref_', 'referer', 'referrer', 'source', 'src', 'srsltid',
     'trk', 'trkinfo', 'trackingid', 'clickid', 'click_id', 'campaign_id',
     'ad_id', 'adset_id', 'srp', 'searchid', 'search_id', 'pos', 'rank',
     'dib', 'dib_tag', '_trkparms', '_trksid', 'hash', 'itmprp', 'amdata',
-    'qid', 'sr', 'sprefix', 'crid', 'keywords', 'dib_tag', 'th', 'psc',
+    'qid', 'sr', 'sprefix', 'crid', 'keywords', 'th', 'psc', 'tag',
+    'content-id', 'linkcode', 'camp', 'creative', 's_kwcid', 'ef_id',
+    'spm', 'pvid', 'algo_pvid', 'algo_exp_id', 'otracker', 'otracker1',
+    'ppt', 'ppn', 'ssid', 'lid', 'affid', 'aff_id', 'mkt_tok',
     'impressionid', 'listing_page_source', 'attribution_id', 'si'
   ]);
 
   const MEANINGFUL_QUERY_KEYS = [
     'id', 'item_id', 'itemid', 'listing_id', 'listingid', 'posting_id',
-    'postingid', 'jobid', 'job_id', 'jk', 'v', 'vin', 'sku', 'pid',
-    'adid', 'ad_id', 'product_id', 'productid', 'propertyid', 'zpid'
+    'postingid', 'jobid', 'job_id', 'jk', 'vjk', 'v', 'vin', 'sku', 'skuid',
+    'pid', 'p_id', 'productid', 'product_id', 'prodid', 'adid', 'ad_id',
+    'propertyid', 'zpid', 'ean', 'isbn', 'partnum', 'goods_id', 'hotelid',
+    'flatshare_id', 'currentjobid', 'joblistingid', 'jid', 'lk'
   ];
+
+  function getSitesRegistry() {
+    if (Sites) return Sites;
+    if (typeof globalThis !== 'undefined' && globalThis.RuleOutSites) {
+      return globalThis.RuleOutSites;
+    }
+    return null;
+  }
 
   function getRootDomain(hostname) {
     if (!hostname) return '';
@@ -31,8 +54,8 @@
     if (parts.length <= 2) return clean;
     const secondLast = parts[parts.length - 2];
     const last = parts[parts.length - 1];
-    // Handle common ccTLD two-part suffixes like .co.uk, .com.au
-    if (last.length === 2 && ['co', 'com', 'org', 'net', 'gov', 'edu'].includes(secondLast) && parts.length >= 3) {
+    // Handle common ccTLD two-part suffixes like .co.uk, .com.au, .co.jp, .com.br
+    if (last.length === 2 && ['co', 'com', 'org', 'net', 'gov', 'edu', 'ac', 'ne', 'or'].includes(secondLast) && parts.length >= 3) {
       return parts.slice(-3).join('.');
     }
     return parts.slice(-2).join('.');
@@ -46,7 +69,8 @@
 
   /**
    * Produces a stable canonical key and clean URL for a listing across searches,
-   * tracking parameters, and layout shifts.
+   * tracking parameters, and layout shifts. Supports 300+ built-in site profiles,
+   * major e-commerce storefront engines (Shopify, WooCommerce, etc.), and any website generically.
    */
   function normalizeListingUrl(rawUrl, baseUrl) {
     if (!rawUrl) return null;
@@ -65,157 +89,16 @@
     const rootDomain = getRootDomain(host);
     const pathname = urlObj.pathname.replace(/\/+$/, '') || '/';
 
-    // Site-specific canonical IDs so listings still match even if URL slugs change
-    if (rootDomain === 'zillow.com') {
-      const zpidMatch = pathname.match(/\/(\d+_zpid)/i) || urlObj.search.match(/zpid=(\d+)/i);
-      if (zpidMatch) {
-        const zpid = zpidMatch[1].toLowerCase().endsWith('_zpid') ? zpidMatch[1].toLowerCase() : `${zpidMatch[1]}_zpid`;
-        return {
-          key: `zillow.com:${zpid}`,
-          cleanUrl: `${urlObj.origin}${pathname}`,
-          domain: rootDomain,
-          host
-        };
+    // 1. Site-specific & platform-specific canonical ID normalization
+    const registry = getSitesRegistry();
+    if (registry && typeof registry.normalizeWithSite === 'function' && urlObj.protocol !== 'file:') {
+      const matched = registry.normalizeWithSite(urlObj, rootDomain, host, pathname);
+      if (matched) {
+        return matched;
       }
     }
 
-    if (rootDomain === 'amazon.com' || /^amazon\./.test(rootDomain)) {
-      const asinMatch = pathname.match(/\/(?:dp|gp\/product|gp\/aw\/d)\/([A-Z0-9]{10})/i);
-      if (asinMatch) {
-        const asin = asinMatch[1].toUpperCase();
-        return {
-          key: `${rootDomain}:asin:${asin}`,
-          cleanUrl: `${urlObj.origin}/dp/${asin}`,
-          domain: rootDomain,
-          host
-        };
-      }
-    }
-
-    if (rootDomain === 'ebay.com' || /^ebay\./.test(rootDomain)) {
-      const itmMatch = pathname.match(/\/itm\/(?:[^/]+\/)?(\d{8,16})/);
-      if (itmMatch) {
-        return {
-          key: `${rootDomain}:itm:${itmMatch[1]}`,
-          cleanUrl: `${urlObj.origin}/itm/${itmMatch[1]}`,
-          domain: rootDomain,
-          host
-        };
-      }
-    }
-
-    if (rootDomain === 'facebook.com') {
-      const fbmMatch = pathname.match(/\/marketplace\/item\/(\d+)/);
-      if (fbmMatch) {
-        return {
-          key: `facebook.com:mp:${fbmMatch[1]}`,
-          cleanUrl: `https://www.facebook.com/marketplace/item/${fbmMatch[1]}/`,
-          domain: rootDomain,
-          host
-        };
-      }
-    }
-
-    if (rootDomain === 'indeed.com') {
-      const jk = urlObj.searchParams.get('jk') || urlObj.searchParams.get('vjk');
-      if (jk) {
-        return {
-          key: `indeed.com:jk:${jk}`,
-          cleanUrl: `${urlObj.origin}/viewjob?jk=${encodeURIComponent(jk)}`,
-          domain: rootDomain,
-          host
-        };
-      }
-    }
-
-    if (rootDomain === 'linkedin.com') {
-      const liJob = pathname.match(/\/jobs\/view\/(\d+)/) || (urlObj.searchParams.get('currentJobId') ? [null, urlObj.searchParams.get('currentJobId')] : null);
-      if (liJob && liJob[1]) {
-        return {
-          key: `linkedin.com:job:${liJob[1]}`,
-          cleanUrl: `https://www.linkedin.com/jobs/view/${liJob[1]}/`,
-          domain: rootDomain,
-          host
-        };
-      }
-    }
-
-    if (rootDomain === 'cars.com') {
-      const carMatch = pathname.match(/\/vehicledetail\/([a-f0-9-]+)/i);
-      if (carMatch) {
-        return {
-          key: `cars.com:${carMatch[1].toLowerCase()}`,
-          cleanUrl: `${urlObj.origin}/vehicledetail/${carMatch[1]}/`,
-          domain: rootDomain,
-          host
-        };
-      }
-    }
-
-    if (rootDomain === 'cargurus.com') {
-      const cgHash = urlObj.hash.match(/listing=(\d+)/);
-      const cgParam = urlObj.searchParams.get('listingId') || urlObj.searchParams.get('inventoryListing');
-      const cgPath = pathname.match(/\/(?:Cars|details)\/.*?-(\d{6,})/i) || pathname.match(/\/listing\/(\d+)/i);
-      const id = (cgHash && cgHash[1]) || cgParam || (cgPath && cgPath[1]);
-      if (id) {
-        return {
-          key: `cargurus.com:${id}`,
-          cleanUrl: `${urlObj.origin}${pathname}${cgHash ? `#listing=${id}` : ''}`,
-          domain: rootDomain,
-          host
-        };
-      }
-    }
-
-    if (rootDomain === 'autotrader.com') {
-      const atId = urlObj.searchParams.get('listingId') || (pathname.match(/\/vehicledetails\/(\d+)/i) || [])[1];
-      if (atId) {
-        return {
-          key: `autotrader.com:${atId}`,
-          cleanUrl: `${urlObj.origin}/cars-for-sale/vehicledetails.xhtml?listingId=${encodeURIComponent(atId)}`,
-          domain: rootDomain,
-          host
-        };
-      }
-    }
-
-    if (rootDomain === 'apartments.com') {
-      const aptMatch = pathname.match(/\/([a-z0-9-]+)\/([a-z0-9]{6,10})$/i);
-      if (aptMatch) {
-        return {
-          key: `apartments.com:${aptMatch[2].toLowerCase()}`,
-          cleanUrl: `${urlObj.origin}${pathname}/`,
-          domain: rootDomain,
-          host
-        };
-      }
-    }
-
-    if (rootDomain === 'craigslist.org') {
-      const clMatch = pathname.match(/\/(\d{7,14})\.html$/);
-      if (clMatch) {
-        return {
-          key: `craigslist.org:${clMatch[1]}`,
-          cleanUrl: `${urlObj.origin}${pathname}`,
-          domain: rootDomain,
-          host
-        };
-      }
-    }
-
-    if (rootDomain === 'etsy.com') {
-      const etsyMatch = pathname.match(/\/listing\/(\d+)/);
-      if (etsyMatch) {
-        return {
-          key: `etsy.com:${etsyMatch[1]}`,
-          cleanUrl: `https://www.etsy.com/listing/${etsyMatch[1]}/`,
-          domain: rootDomain,
-          host
-        };
-      }
-    }
-
-    // Generic normalization for ANY website
+    // 2. Generic normalization for ANY website
     const keptParams = new URLSearchParams();
     const entries = Array.from(urlObj.searchParams.entries()).sort(([a], [b]) => a.localeCompare(b));
     for (const [k, v] of entries) {
@@ -241,14 +124,53 @@
   }
 
   /**
-   * Extracts a readable price snapshot (e.g. "$18,950", "$2,400/mo") from card text.
+   * Returns built-in site profile metadata (name, category, etc.) if recognized.
+   */
+  function getSiteInfo(urlOrHostname) {
+    const registry = getSitesRegistry();
+    if (!registry || typeof registry.findSiteProfile !== 'function') return null;
+    let host = String(urlOrHostname || '');
+    try {
+      if (host.includes('://')) {
+        host = new URL(host).hostname;
+      }
+    } catch {
+      // treat as hostname
+    }
+    const cleanHost = host.toLowerCase().replace(/^www\./, '');
+    const rootDomain = getRootDomain(cleanHost);
+    const profile = registry.findSiteProfile(cleanHost, rootDomain);
+    if (!profile) return null;
+    return {
+      name: profile.name,
+      category: profile.category,
+      categoryLabel: (registry.CATEGORIES && registry.CATEGORIES[profile.category]) || profile.category
+    };
+  }
+
+  /**
+   * Extracts a readable price snapshot (e.g. "$18,950", "$2,400/mo", "₹1,24,999", "€1.299,99", "299,90 €")
+   * from card text without catching unrelated plain numbers.
    */
   function extractPrice(text) {
     if (!text) return '';
     const cleaned = String(text).replace(/\s+/g, ' ').trim();
-    const match = cleaned.match(/([$£€¥]\s?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?(?:\s?(?:k|K|M))?(?:\s?\/\s?(?:mo|month|wk|yr|night))?)/);
-    if (!match) return '';
-    return match[1].replace(/\s+/g, '');
+
+    // Prefix symbol or ISO/regional currency code followed by formatted number
+    const prefixRe = /(?:(?:US|CA|AU|NZ|HK|MX|SG)\$|R\$|A\$|C\$|S\$|[$£€¥₹₩₽฿₱₫]|(?:Rp|RM|CHF|AED|SAR|USD|EUR|GBP|CAD|AUD|INR|JPY|KRW|SGD|NZD|ZAR)\s)\s?\d{1,3}(?:[,.]\d{2,3})*(?:[.,]\d{1,2})?(?:\s?(?:k|K|M))?(?:\s?\/\s?(?:mo|month|wk|week|yr|year|night|day|hr))?/i;
+    const prefixMatch = cleaned.match(prefixRe);
+    if (prefixMatch) {
+      return prefixMatch[0].replace(/\s+/g, ' ').replace(/^([$£€¥₹₩₽฿₱₫])\s+/, '$1').replace(/\s?\/\s?/, '/').trim();
+    }
+
+    // Suffix currency format common in Europe (e.g. "1.299,99 €", "299,00€", "199 zł", "499 kr")
+    const suffixRe = /\b\d{1,3}(?:[.\s]\d{3})*(?:,\d{1,2})?\s?(?:€|£|₽|zł(?=$|[\s.,;!?)\/])|kr\b)(?:\s?\/\s?(?:mo|month|wk|yr|night)\b)?/i;
+    const suffixMatch = cleaned.match(suffixRe);
+    if (suffixMatch) {
+      return suffixMatch[0].replace(/\s+/g, ' ').replace(/\s?\/\s?/, '/').trim();
+    }
+
+    return '';
   }
 
   /**
@@ -302,6 +224,7 @@
     getRootDomain,
     isTrackingParam,
     normalizeListingUrl,
+    getSiteInfo,
     extractPrice,
     toOriginPattern,
     escapeCsvCell,

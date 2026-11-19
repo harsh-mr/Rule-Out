@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
+const Sites = require('../extension/shared/site-registry.js');
 const Utils = require('../extension/shared/listing-utils.js');
 
 let passed = 0;
@@ -34,6 +35,14 @@ test('canonicalizes Amazon, eBay, FB Marketplace, Cars.com, Indeed, Craigslist',
     'amazon.com:asin:B09V3KXJPB'
   );
   assert.equal(
+    Utils.normalizeListingUrl('https://www.amazon.co.uk/dp/b09v3kxjpb?pd_rd_w=xyz').key,
+    'amazon.co.uk:asin:B09V3KXJPB'
+  );
+  assert.equal(
+    Utils.normalizeListingUrl('https://www.amazon.in/Product-Name/dp/B0B1234567/ref=sr_1_1').key,
+    'amazon.in:asin:B0B1234567'
+  );
+  assert.equal(
     Utils.normalizeListingUrl('https://www.ebay.com/itm/Cool-Camera/123456789012?hash=itemabc&_trkparms=xyz').key,
     'ebay.com:itm:123456789012'
   );
@@ -55,18 +64,185 @@ test('canonicalizes Amazon, eBay, FB Marketplace, Cars.com, Indeed, Craigslist',
   );
 });
 
+test('canonicalizes major global e-commerce sites consistently across slug/query changes', () => {
+  // Walmart
+  const w1 = Utils.normalizeListingUrl('https://www.walmart.com/ip/Apple-AirPods-Pro/1752657021?athbdg=L1102&from=/search');
+  const w2 = Utils.normalizeListingUrl('https://www.walmart.com/ip/1752657021');
+  assert.equal(w1.key, 'walmart.com:ip:1752657021');
+  assert.equal(w1.key, w2.key);
+
+  // Target
+  assert.equal(
+    Utils.normalizeListingUrl('https://www.target.com/p/dyson-v8-origin/-/A-86875567?preselect=86875567#lnk=sametab').key,
+    'target.com:tcin:86875567'
+  );
+
+  // Best Buy
+  assert.equal(
+    Utils.normalizeListingUrl('https://www.bestbuy.com/site/sony-wh1000xm5/6505727.p?skuId=6505727').key,
+    'bestbuy.com:sku:6505727'
+  );
+
+  // Home Depot & Lowe's
+  assert.equal(
+    Utils.normalizeListingUrl('https://www.homedepot.com/p/DEWALT-20V-Drill/314003421?source=shoppingads').key,
+    'homedepot.com:p:314003421'
+  );
+  assert.equal(
+    Utils.normalizeListingUrl('https://www.lowes.com/pd/DEWALT-20V-MAX/5001936401').key,
+    'lowes.com:pd:5001936401'
+  );
+
+  // IKEA & Wayfair
+  assert.equal(
+    Utils.normalizeListingUrl('https://www.ikea.com/us/en/p/billy-bookcase-white-00263850/').key,
+    'ikea.com:art:00263850'
+  );
+  assert.equal(
+    Utils.normalizeListingUrl('https://www.wayfair.com/furniture/pdp/modern-sofa-w004512345.html').key,
+    'wayfair.com:sku:w004512345'
+  );
+
+  // Flipkart & Myntra
+  assert.equal(
+    Utils.normalizeListingUrl('https://www.flipkart.com/apple-iphone-15/p/itm6ac6485515ae4?pid=MOBGTAGPAQNVFZZY&lid=LST123').key,
+    'flipkart.com:itm:itm6ac6485515ae4'
+  );
+  assert.equal(
+    Utils.normalizeListingUrl('https://www.myntra.com/shoes/nike/nike-running-shoes/24567890/buy').key,
+    'myntra.com:buy:24567890'
+  );
+
+  // AliExpress, Temu, Shopee, Mercado Libre
+  assert.equal(
+    Utils.normalizeListingUrl('https://www.aliexpress.com/item/1005006123456789.html?spm=a2g0o.search').key,
+    'aliexpress.com:item:1005006123456789'
+  );
+  assert.equal(
+    Utils.normalizeListingUrl('https://www.temu.com/wireless-earbuds-g-601099512345678.html?top_gallery_url=x').key,
+    'temu.com:g:601099512345678'
+  );
+  assert.equal(
+    Utils.normalizeListingUrl('https://shopee.sg/Mechanical-Keyboard-i.123456.987654321?sp_atk=abc').key,
+    'shopee.sg:item:123456.987654321'
+  );
+  assert.equal(
+    Utils.normalizeListingUrl('https://articulo.mercadolibre.com.mx/MLM-1928374650-auriculares-_JM').key,
+    'mercadolibre.com.mx:ml:MLM-1928374650'
+  );
+
+  // Fashion, Beauty, Resale, Travel, Real Estate, Auto, Media
+  assert.equal(
+    Utils.normalizeListingUrl('https://www.nike.com/t/air-force-1-07-mens-shoes/CW2288-111').key,
+    'nike.com:style:CW2288-111'
+  );
+  assert.equal(
+    Utils.normalizeListingUrl('https://www.zara.com/us/en/linen-blend-shirt-p04387410.html').key,
+    'zara.com:p:04387410'
+  );
+  assert.equal(
+    Utils.normalizeListingUrl('https://www.asos.com/us/nike/nike-hoodie/prd/204567891').key,
+    'asos.com:prd:204567891'
+  );
+  assert.equal(
+    Utils.normalizeListingUrl('https://www.sephora.com/product/rare-beauty-blush-P45406132?skuId=2362085').key,
+    'sephora.com:P:45406132'
+  );
+  assert.equal(
+    Utils.normalizeListingUrl('https://www.chewy.com/purina-pro-plan-dog-food/dp/52423').key,
+    'chewy.com:dp:52423'
+  );
+  assert.equal(
+    Utils.normalizeListingUrl('https://poshmark.com/listing/Vintage-Levis-501-65f1a2b3c4d5e6f7a8b9c0d1').key,
+    'poshmark.com:l:65f1a2b3c4d5e6f7a8b9c0d1'
+  );
+  assert.equal(
+    Utils.normalizeListingUrl('https://www.mercari.com/us/item/m12345678901/?ref=search_results').key,
+    'mercari.com:item:m12345678901'
+  );
+  assert.equal(
+    Utils.normalizeListingUrl('https://www.airbnb.com/rooms/48291048?adults=2&check_in=2026-06-01').key,
+    'airbnb.com:room:48291048'
+  );
+  assert.equal(
+    Utils.normalizeListingUrl('https://www.redfin.com/CA/San-Francisco/123-Oak-St/home/1234567').key,
+    'redfin.com:home:1234567'
+  );
+  assert.equal(
+    Utils.normalizeListingUrl('https://www.rightmove.co.uk/properties/145678901#/?channel=RES_BUY').key,
+    'rightmove.co.uk:p:145678901'
+  );
+  assert.equal(
+    Utils.normalizeListingUrl('https://www.carvana.com/vehicle/3123456').key,
+    'carvana.com:v:3123456'
+  );
+  assert.equal(
+    Utils.normalizeListingUrl('https://store.steampowered.com/app/1245620/ELDEN_RING/?snr=1_7_7_151').key,
+    'steampowered.com:app:1245620'
+  );
+});
+
+test('canonicalizes Shopify storefront product URLs across collections', () => {
+  const fromCollection = Utils.normalizeListingUrl('https://coolbrandshop.com/collections/summer-sale/products/merino-hoodie?utm_source=ig');
+  const direct = Utils.normalizeListingUrl('https://coolbrandshop.com/products/merino-hoodie');
+  assert.equal(fromCollection.key, 'coolbrandshop.com/products/merino-hoodie');
+  assert.equal(fromCollection.key, direct.key);
+});
+
+test('site registry covers 300+ unique sites with valid schemas and zero domain duplicates', () => {
+  const stats = Sites.getStats();
+  assert.ok(stats.totalSites >= 300, `Expected >= 300 sites, got ${stats.totalSites}`);
+  assert.ok(stats.totalPlatforms >= 8, `Expected >= 8 storefront platforms, got ${stats.totalPlatforms}`);
+
+  const seenDomains = new Set();
+  for (const s of Sites.SITES) {
+    assert.ok(s.name && typeof s.name === 'string', 'Site must have a name');
+    assert.ok(Sites.CATEGORIES[s.category], `Invalid category "${s.category}" on ${s.name}`);
+    assert.ok(Array.isArray(s.domains) && s.domains.length > 0, `${s.name} must define domains`);
+    assert.ok(typeof s.cards === 'string' && s.cards.trim().length > 0, `${s.name} must define card selectors`);
+    for (const d of s.domains) {
+      assert.ok(!seenDomains.has(d), `Duplicate domain pattern "${d}" in ${s.name}`);
+      seenDomains.add(d);
+    }
+    for (const rule of s.rules || []) {
+      const valid = rule.path instanceof RegExp
+        || Array.isArray(rule.query)
+        || rule.hash instanceof RegExp
+        || typeof rule.fn === 'function';
+      assert.ok(valid, `Invalid rule on ${s.name}`);
+    }
+  }
+});
+
+test('getSiteInfo resolves exact hosts, subdomains, and TLD wildcards without false positives', () => {
+  assert.equal(Utils.getSiteInfo('https://www.walmart.com/search?q=tv').name, 'Walmart');
+  assert.equal(Utils.getSiteInfo('https://www.amazon.de/s?k=laptop').name, 'Amazon');
+  assert.equal(Utils.getSiteInfo('https://oldnavy.gap.com/browse/product.do?pid=123').name, 'Old Navy');
+  assert.equal(Utils.getSiteInfo('https://www.gap.com/browse/product.do?pid=123').name, 'Gap');
+  assert.equal(Utils.getSiteInfo('https://store.steampowered.com/search/').name, 'Steam');
+  assert.equal(Utils.getSiteInfo('https://amazonclone.example.com/item/1'), null);
+});
+
 test('toOriginPattern omits ports for localhost and covers subdomains cleanly', () => {
   assert.equal(Utils.toOriginPattern('http://localhost:8080/demo.html'), 'http://localhost/*');
   assert.equal(Utils.toOriginPattern('http://127.0.0.1:3000/page'), 'http://127.0.0.1/*');
   assert.equal(Utils.toOriginPattern('https://www.cars.com/shopping/'), '*://*.cars.com/*');
   assert.equal(Utils.toOriginPattern('https://sfbay.craigslist.org/'), '*://*.craigslist.org/*');
   assert.equal(Utils.toOriginPattern('https://www.autotrader.co.uk/car-search'), '*://*.autotrader.co.uk/*');
+  assert.equal(Utils.toOriginPattern('https://www.rakuten.co.jp/shop/'), '*://*.rakuten.co.jp/*');
 });
 
-test('extractPrice captures clean prices without catching unrelated numbers', () => {
+test('extractPrice captures US and international prices without catching unrelated numbers', () => {
   assert.equal(Utils.extractPrice('2021 Mazda CX-5 $18,950 41,200 mi'), '$18,950');
   assert.equal(Utils.extractPrice('Sunny 2BR • $2,450/mo • 900 sq ft'), '$2,450/mo');
-  assert.equal(Utils.extractPrice('No price listed here'), '');
+  assert.equal(Utils.extractPrice('iPhone 15 Pro ₹1,24,999 Free Delivery'), '₹1,24,999');
+  assert.equal(Utils.extractPrice('Laptop Dell XPS 1.299,99 € inkl. MwSt'), '1.299,99 €');
+  assert.equal(Utils.extractPrice('Sony Headphones £249.99'), '£249.99');
+  assert.equal(Utils.extractPrice('Nintendo Switch ¥37,980'), '¥37,980');
+  assert.equal(Utils.extractPrice('Tênis Nike R$ 499,90 em 10x'), 'R$ 499,90');
+  assert.equal(Utils.extractPrice('Winter Coat CA$199.95'), 'CA$199.95');
+  assert.equal(Utils.extractPrice('Coffee Maker 299 zł'), '299 zł');
+  assert.equal(Utils.extractPrice('No price listed here 2024 model 42000 miles'), '');
 });
 
 test('exportItemsToCsv escapes quotes, commas, and newlines cleanly', () => {
@@ -93,6 +269,8 @@ test('manifest.json and all referenced extension assets exist and are valid', ()
   assert.equal(manifest.manifest_version, 3);
   assert.ok(fs.existsSync(path.join(root, manifest.background.service_worker)));
   assert.ok(fs.existsSync(path.join(root, manifest.action.default_popup)));
+  assert.ok(fs.existsSync(path.join(root, 'shared/site-registry.js')));
+  assert.ok(fs.existsSync(path.join(root, 'shared/listing-utils.js')));
   for (const iconPath of Object.values(manifest.icons)) {
     assert.ok(fs.existsSync(path.join(root, iconPath)), `Missing icon ${iconPath}`);
   }
