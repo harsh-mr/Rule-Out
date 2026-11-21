@@ -50,6 +50,7 @@
   function getRootDomain(hostname) {
     if (!hostname) return '';
     const clean = String(hostname).toLowerCase().replace(/^www\./, '');
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(clean)) return clean;
     const parts = clean.split('.').filter(Boolean);
     if (parts.length <= 2) return clean;
     const secondLast = parts[parts.length - 2];
@@ -208,6 +209,133 @@
     return '';
   }
 
+  const DEFAULT_PRESET_TAGS = [
+    'Too expensive',
+    'Hidden fees',
+    'Bad location',
+    'Contacted seller',
+    'Top pick'
+  ];
+
+  /**
+   * Parses a formatted price string into numeric amount, normalized currency, and period suffix.
+   */
+  function parsePriceAmount(priceStr) {
+    if (!priceStr) return null;
+    const raw = String(priceStr).replace(/\s+/g, ' ').trim();
+    if (!raw) return null;
+
+    let working = raw;
+    let suffix = '';
+    const suffixMatch = working.match(/\/(mo|month|wk|week|yr|year|night|day|hr)$/i);
+    if (suffixMatch) {
+      const s = suffixMatch[1].toLowerCase();
+      suffix = s === 'month' ? 'mo' : s === 'week' ? 'wk' : s === 'year' ? 'yr' : s;
+      working = working.slice(0, suffixMatch.index).trim();
+    }
+
+    let currency = '';
+    const prefixCur = working.match(/^((?:US|CA|AU|NZ|HK|MX|SG)\$|R\$|A\$|C\$|S\$|[$£€¥₹₩₽฿₱₫]|(?:Rp|RM|CHF|AED|SAR|USD|EUR|GBP|CAD|AUD|INR|JPY|KRW|SGD|NZD|ZAR))\s*/i);
+    if (prefixCur) {
+      currency = prefixCur[1].toUpperCase();
+      working = working.slice(prefixCur[0].length).trim();
+    } else {
+      const suffixCur = working.match(/\s*(€|£|₽|zł|kr)$/i);
+      if (suffixCur) {
+        currency = suffixCur[1].toLowerCase();
+        working = working.slice(0, suffixCur.index).trim();
+      }
+    }
+
+    let multiplier = 1;
+    const multMatch = working.match(/\s*([kKmM])$/);
+    if (multMatch) {
+      multiplier = multMatch[1].toLowerCase() === 'm' ? 1000000 : 1000;
+      working = working.slice(0, multMatch.index).trim();
+    }
+
+    const numStr = working.replace(/\s+/g, '');
+    if (!/^\d[\d.,]*$/.test(numStr)) return null;
+
+    let normalizedNum = numStr;
+    const lastComma = numStr.lastIndexOf(',');
+    const lastDot = numStr.lastIndexOf('.');
+
+    if (lastComma !== -1 && lastDot !== -1) {
+      if (lastComma > lastDot) {
+        // European: 1.299,99 -> 1299.99
+        normalizedNum = numStr.replace(/\./g, '').replace(',', '.');
+      } else {
+        // US/UK: 1,299.99 -> 1299.99
+        normalizedNum = numStr.replace(/,/g, '');
+      }
+    } else if (lastComma !== -1) {
+      const afterComma = numStr.slice(lastComma + 1);
+      const commaCount = (numStr.match(/,/g) || []).length;
+      if (commaCount === 1 && afterComma.length >= 1 && afterComma.length <= 2) {
+        // European decimal: 499,90 -> 499.90
+        normalizedNum = numStr.replace(',', '.');
+      } else {
+        // Thousands separator: 18,950 or 1,24,999
+        normalizedNum = numStr.replace(/,/g, '');
+      }
+    } else if (lastDot !== -1) {
+      const afterDot = numStr.slice(lastDot + 1);
+      const dotCount = (numStr.match(/\./g) || []).length;
+      if (dotCount > 1 || (dotCount === 1 && afterDot.length === 3 && numStr.slice(0, lastDot).length <= 3 && multiplier === 1)) {
+        // European thousands: 1.299 or 1.299.000
+        normalizedNum = numStr.replace(/\./g, '');
+      }
+    }
+
+    const parsed = Number.parseFloat(normalizedNum);
+    if (!Number.isFinite(parsed)) return null;
+
+    return {
+      amount: parsed * multiplier,
+      currency,
+      suffix
+    };
+  }
+
+  /**
+   * Compares an initial saved price snapshot with a newly observed price.
+   */
+  function comparePrices(initialPrice, currentPrice) {
+    if (!initialPrice || !currentPrice) return null;
+    const initStr = String(initialPrice).trim();
+    const currStr = String(currentPrice).trim();
+    if (!initStr || !currStr || initStr === currStr) return null;
+
+    const init = parsePriceAmount(initStr);
+    const curr = parsePriceAmount(currStr);
+    if (init && curr && init.currency === curr.currency && init.suffix === curr.suffix) {
+      const diff = Number((curr.amount - init.amount).toFixed(2));
+      if (Math.abs(diff) < 0.005) {
+        return null;
+      }
+      const direction = diff < 0 ? 'down' : 'up';
+      const percent = init.amount > 0 ? Math.round((Math.abs(diff) / init.amount) * 100) : 0;
+      return {
+        changed: true,
+        direction,
+        diff,
+        percent,
+        initialPrice: initStr,
+        currentPrice: currStr
+      };
+    }
+
+    return {
+      changed: true,
+      direction: 'changed',
+      diff: null,
+      percent: null,
+      initialPrice: initStr,
+      currentPrice: currStr
+    };
+  }
+
   /**
    * Builds a clean host permission pattern for Chrome optional_host_permissions.
    */
@@ -236,7 +364,7 @@
   }
 
   function exportItemsToCsv(itemsObj) {
-    const headers = ['Status', 'Title', 'Price Snapshot', 'Note', 'Domain', 'URL', 'Updated At'];
+    const headers = ['Status', 'Title', 'Price Snapshot', 'Note', 'Domain', 'URL', 'Updated At', 'Collection', 'Initial Price'];
     const rows = [headers.join(',')];
     const items = Object.values(itemsObj || {}).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 
@@ -249,20 +377,143 @@
         escapeCsvCell(item.note || ''),
         escapeCsvCell(item.domain || ''),
         escapeCsvCell(item.url || ''),
-        escapeCsvCell(item.updatedAt ? new Date(item.updatedAt).toISOString() : '')
+        escapeCsvCell(item.updatedAt ? new Date(item.updatedAt).toISOString() : ''),
+        escapeCsvCell(item.collection || ''),
+        escapeCsvCell(item.initialPrice || item.price || '')
       ].join(','));
     }
     return rows.join('\n');
   }
 
+  function utf8ByteLength(str) {
+    if (typeof TextEncoder !== 'undefined') {
+      return new TextEncoder().encode(str).length;
+    }
+    return unescape(encodeURIComponent(str)).length;
+  }
+
+  const SYNC_CHUNK_PREFIX = 'ro_sync_c_';
+  const SYNC_META_KEY = 'ro_sync_meta';
+
+  /**
+   * Splits RuleOut state into chrome.storage.sync-safe chunks (<= 8KB per key, <= 100KB total).
+   * Keeps the most recently updated items first if total data exceeds Chrome sync quota.
+   */
+  function buildSyncChunks(stateObj, opts) {
+    const maxChunkBytes = (opts && opts.maxChunkBytes) || 7000;
+    const maxTotalBytes = (opts && opts.maxTotalBytes) || 90000;
+    const allItems = Object.values((stateObj && stateObj.items) || {})
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
+    const basePayload = {
+      v: 1,
+      settings: (stateObj && stateObj.settings) || {},
+      customSelectors: (stateObj && stateObj.customSelectors) || {}
+    };
+
+    const serializeWithCount = (count, omitImages) => {
+      const itemsSubset = {};
+      for (let i = 0; i < count; i++) {
+        const it = allItems[i];
+        if (!it || !it.key) continue;
+        if (omitImages) {
+          const { image, ...rest } = it;
+          itemsSubset[it.key] = rest;
+        } else {
+          itemsSubset[it.key] = it;
+        }
+      }
+      return JSON.stringify({ ...basePayload, items: itemsSubset });
+    };
+
+    let omitImages = false;
+    let chosenCount = allItems.length;
+    let jsonStr = serializeWithCount(chosenCount, omitImages);
+
+    if (utf8ByteLength(jsonStr) > maxTotalBytes) {
+      omitImages = true;
+      jsonStr = serializeWithCount(chosenCount, omitImages);
+    }
+
+    while (utf8ByteLength(jsonStr) > maxTotalBytes && chosenCount > 0) {
+      chosenCount = Math.max(0, Math.floor(chosenCount * 0.8) - 1);
+      jsonStr = serializeWithCount(chosenCount, omitImages);
+    }
+
+    // Split into UTF-8 safe chunks within maxChunkBytes (accounting for JSON escaping overhead)
+    const chunks = {};
+    const safeCharBudget = Math.max(200, Math.floor(maxChunkBytes * 0.85));
+    let chunkIndex = 0;
+    let offset = 0;
+    while (offset < jsonStr.length) {
+      let slice = jsonStr.slice(offset, offset + safeCharBudget);
+      while (utf8ByteLength(JSON.stringify(slice)) > maxChunkBytes && slice.length > 1) {
+        slice = slice.slice(0, Math.floor(slice.length * 0.8));
+      }
+      chunks[`${SYNC_CHUNK_PREFIX}${chunkIndex}`] = slice;
+      offset += slice.length;
+      chunkIndex += 1;
+    }
+
+    chunks[SYNC_META_KEY] = {
+      v: 1,
+      count: chunkIndex,
+      updatedAt: Date.now(),
+      syncedItems: chosenCount,
+      totalItems: allItems.length,
+      truncated: chosenCount < allItems.length
+    };
+
+    return {
+      chunks,
+      meta: chunks[SYNC_META_KEY]
+    };
+  }
+
+  /**
+   * Reassembles state stored by buildSyncChunks from chrome.storage.sync.get(null).
+   */
+  function parseSyncChunks(storageObj) {
+    if (!storageObj || !storageObj[SYNC_META_KEY]) return null;
+    const meta = storageObj[SYNC_META_KEY];
+    if (!meta || typeof meta.count !== 'number' || meta.count < 1) return null;
+
+    let joined = '';
+    for (let i = 0; i < meta.count; i++) {
+      const part = storageObj[`${SYNC_CHUNK_PREFIX}${i}`];
+      if (typeof part !== 'string') return null;
+      joined += part;
+    }
+
+    try {
+      const parsed = JSON.parse(joined);
+      if (!parsed || typeof parsed !== 'object') return null;
+      return {
+        settings: parsed.settings || {},
+        customSelectors: parsed.customSelectors || {},
+        items: parsed.items || {},
+        meta
+      };
+    } catch {
+      return null;
+    }
+  }
+
   return {
+    DEFAULT_PRESET_TAGS,
+    SYNC_CHUNK_PREFIX,
+    SYNC_META_KEY,
     getRootDomain,
     isTrackingParam,
     normalizeListingUrl,
     getSiteInfo,
     extractPrice,
+    parsePriceAmount,
+    comparePrices,
     toOriginPattern,
     escapeCsvCell,
-    exportItemsToCsv
+    exportItemsToCsv,
+    buildSyncChunks,
+    parseSyncChunks
   };
 });

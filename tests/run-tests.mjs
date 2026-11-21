@@ -246,6 +246,7 @@ test('getSiteInfo resolves exact hosts, subdomains, and TLD wildcards without fa
 });
 
 test('toOriginPattern omits ports for localhost and covers subdomains cleanly', () => {
+  assert.equal(Utils.getRootDomain('127.0.0.1'), '127.0.0.1');
   assert.equal(Utils.toOriginPattern('http://localhost:8080/demo.html'), 'http://localhost/*');
   assert.equal(Utils.toOriginPattern('http://127.0.0.1:3000/page'), 'http://127.0.0.1/*');
   assert.equal(Utils.toOriginPattern('https://www.cars.com/shopping/'), '*://*.cars.com/*');
@@ -273,22 +274,96 @@ test('exportItemsToCsv escapes quotes, commas, and newlines cleanly', () => {
       saved: true,
       hidden: false,
       title: '2021 Mazda, "Touring"',
-      price: '$18,950',
+      price: '$17,500',
+      initialPrice: '$18,950',
+      collection: 'Used Cars',
       note: 'Clean title\nAsk about warranty',
       domain: 'cars.com',
       url: 'https://www.cars.com/vehicledetail/1/',
       updatedAt: 1700000000000
     }
   });
-  assert.match(csv, /^Status,Title,Price Snapshot,Note,Domain,URL,Updated At/);
+  assert.match(csv, /^Status,Title,Price Snapshot,Note,Domain,URL,Updated At,Collection,Initial Price/);
   assert.match(csv, /"2021 Mazda, ""Touring"""/);
   assert.match(csv, /"Clean title\nAsk about warranty"/);
+  assert.match(csv, /Used Cars/);
+  assert.match(csv, /\$18,950/);
+});
+
+test('parsePriceAmount and comparePrices detect drops and increases across international formats', () => {
+  const drop = Utils.comparePrices('$18,950', '$17,055');
+  assert.equal(drop.changed, true);
+  assert.equal(drop.direction, 'down');
+  assert.equal(drop.diff, -1895);
+  assert.equal(drop.percent, 10);
+
+  const rise = Utils.comparePrices('$2,400/mo', '$2,640/month');
+  assert.equal(rise.direction, 'up');
+  assert.equal(rise.percent, 10);
+
+  const euDrop = Utils.comparePrices('1.299,99 €', '1.169,99 €');
+  assert.equal(euDrop.direction, 'down');
+  assert.equal(euDrop.percent, 10);
+
+  const inDrop = Utils.comparePrices('₹1,24,999', '₹99,999');
+  assert.equal(inDrop.direction, 'down');
+  assert.equal(inDrop.percent, 20);
+
+  const brRise = Utils.comparePrices('R$ 499,90', 'R$ 549,90');
+  assert.equal(brRise.direction, 'up');
+
+  assert.equal(Utils.comparePrices('$1,200', '$1,200.00'), null);
+  assert.equal(Utils.comparePrices('$18,950', '$18,950'), null);
+});
+
+test('buildSyncChunks and parseSyncChunks round-trip cleanly and respect quota limits', () => {
+  const sample = {
+    settings: { hideMode: 'collapse', syncEnabled: true, collections: ['Cars', 'Apts'], presetTags: ['Top pick'] },
+    customSelectors: { 'example.com': ['div.listing-card'] },
+    items: {}
+  };
+  for (let i = 0; i < 40; i++) {
+    sample.items[`example.com/item/${i}`] = {
+      key: `example.com/item/${i}`,
+      url: `https://example.com/item/${i}`,
+      domain: 'example.com',
+      title: `Listing #${i} with a moderately descriptive title for testing chunking`,
+      price: `$${1000 + i * 25}`,
+      initialPrice: `$${1100 + i * 25}`,
+      note: `Quick note ${i}`,
+      collection: i % 2 === 0 ? 'Cars' : 'Apts',
+      saved: true,
+      hidden: false,
+      updatedAt: 1700000000000 + i * 1000
+    };
+  }
+
+  const { chunks, meta } = Utils.buildSyncChunks(sample, { maxChunkBytes: 2500, maxTotalBytes: 90000 });
+  assert.equal(meta.truncated, false);
+  assert.equal(meta.syncedItems, 40);
+  assert.ok(meta.count >= 2, 'Expected multiple sync chunks under 2.5KB chunk limit');
+
+  const restored = Utils.parseSyncChunks(chunks);
+  assert.ok(restored);
+  assert.deepEqual(restored.settings.collections, ['Cars', 'Apts']);
+  assert.deepEqual(restored.customSelectors, sample.customSelectors);
+  assert.equal(Object.keys(restored.items).length, 40);
+
+  // Verify graceful truncation keeps newest items when quota is tight
+  const tight = Utils.buildSyncChunks(sample, { maxChunkBytes: 1500, maxTotalBytes: 2200 });
+  assert.equal(tight.meta.truncated, true);
+  assert.ok(tight.meta.syncedItems > 0 && tight.meta.syncedItems < 40);
+  const tightRestored = Utils.parseSyncChunks(tight.chunks);
+  assert.ok(tightRestored.items['example.com/item/39'], 'Newest item must be preserved when truncating');
 });
 
 test('manifest.json and all referenced extension assets exist and are valid', () => {
   const root = path.resolve('extension');
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
   assert.equal(manifest.manifest_version, 3);
+  assert.ok(manifest.name.length <= 75, `Manifest name exceeds 75 chars (${manifest.name.length})`);
+  assert.ok(manifest.short_name.length <= 12, `Manifest short_name exceeds 12 chars (${manifest.short_name.length})`);
+  assert.ok(manifest.description.length <= 132, `Manifest description exceeds 132 chars (${manifest.description.length})`);
   assert.ok(fs.existsSync(path.join(root, manifest.background.service_worker)));
   assert.ok(fs.existsSync(path.join(root, manifest.action.default_popup)));
   assert.ok(fs.existsSync(path.join(root, 'shared/site-registry.js')));

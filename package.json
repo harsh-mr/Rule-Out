@@ -1,0 +1,18 @@
+{
+  "name": "ruleout-extension",
+  "version": "1.0.0",
+  "private": true,
+  "description": "RuleOut — Universal Hide, Note & Shortlist Chrome Extension",
+  "license": "MIT",
+  "scripts": {
+    "test": "node tests/run-tests.mjs",
+    "test:browser": "node tests/browser-smoke.mjs",
+    "test:popup": "node tests/popup-smoke.mjs",
+    "test:all": "npm run test && npm run test:browser && npm run test:popup",
+    "build:zip": "node scripts/package-extension.mjs",
+    "generate:assets": "node scripts/generate-store-assets.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

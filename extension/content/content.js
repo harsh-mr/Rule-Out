@@ -13,7 +13,7 @@
   const Sites = window.RuleOutSites || null;
   if (!Utils) return;
 
-  const PRESET_TAGS = [
+  const DEFAULT_TAGS = (Utils.DEFAULT_PRESET_TAGS && Utils.DEFAULT_PRESET_TAGS.slice()) || [
     'Too expensive',
     'Hidden fees',
     'Bad location',
@@ -23,47 +23,143 @@
 
   let state = {
     items: {},
-    settings: { hideMode: 'dim', peekHidden: false, showButtonsMode: 'hover' },
+    settings: {
+      hideMode: 'dim',
+      peekHidden: false,
+      showButtonsMode: 'hover',
+      collections: [],
+      presetTags: DEFAULT_TAGS
+    },
     customSelectors: {}
   };
 
   let scanTimer = null;
+  let undoToastTimer = null;
   let pickerActive = false;
   let pickerHoveredEl = null;
   let lastKnownUrl = location.href;
   const cardMetaMap = new WeakMap();
+  const observedPriceSynced = new Map();
 
   function getCurrentDomain() {
     return Utils.getRootDomain(location.hostname) || 'local-file';
+  }
+
+  function getPresetTags() {
+    return Array.isArray(state.settings.presetTags) && state.settings.presetTags.length > 0
+      ? state.settings.presetTags
+      : DEFAULT_TAGS;
+  }
+
+  function getCollections() {
+    return Array.isArray(state.settings.collections) ? state.settings.collections : [];
   }
 
   async function loadState() {
     const data = await chrome.storage.local.get(['items', 'settings', 'customSelectors']);
     state.items = data.items || {};
     state.settings = Object.assign(
-      { hideMode: 'dim', peekHidden: false, showButtonsMode: 'hover' },
+      {
+        hideMode: 'dim',
+        peekHidden: false,
+        showButtonsMode: 'hover',
+        collections: [],
+        presetTags: DEFAULT_TAGS
+      },
       data.settings || {}
     );
+    if (!Array.isArray(state.settings.collections)) state.settings.collections = [];
+    if (!Array.isArray(state.settings.presetTags) || state.settings.presetTags.length === 0) {
+      state.settings.presetTags = DEFAULT_TAGS.slice();
+    }
     state.customSelectors = data.customSelectors || {};
     document.documentElement.classList.toggle('lk-always-show', state.settings.showButtonsMode === 'always');
   }
 
-  async function saveItem(itemData) {
+  async function ensureCollectionExists(name) {
+    const clean = String(name || '').trim();
+    if (!clean) return;
+    const list = getCollections();
+    if (list.includes(clean)) return;
+    const nextCollections = [...list, clean].sort((a, b) => a.localeCompare(b));
+    state.settings = { ...state.settings, collections: nextCollections };
+    await chrome.storage.local.set({ settings: state.settings });
+  }
+
+  function dismissUndoToast() {
+    if (undoToastTimer) {
+      clearTimeout(undoToastTimer);
+      undoToastTimer = null;
+    }
+    const existing = document.getElementById('lk-undo-toast');
+    if (existing) existing.remove();
+  }
+
+  function showUndoToast(title, key, prevSnapshot) {
+    dismissUndoToast();
+    if (!document.body) return;
+
+    const toast = document.createElement('div');
+    toast.id = 'lk-undo-toast';
+    toast.setAttribute('role', 'status');
+    toast.innerHTML = `
+      <span class="lk-toast-msg">Hidden: ${escapeHtml(title || 'Listing')}</span>
+      <button type="button" class="lk-toast-undo">Undo</button>
+      <button type="button" class="lk-toast-close" aria-label="Dismiss">✕</button>
+    `;
+
+    toast.querySelector('.lk-toast-undo').addEventListener('click', async () => {
+      dismissUndoToast();
+      const data = await chrome.storage.local.get(['items']);
+      const items = data.items || {};
+      if (prevSnapshot) {
+        items[key] = prevSnapshot;
+      } else {
+        delete items[key];
+      }
+      state.items = items;
+      await chrome.storage.local.set({ items });
+      applyToAllCards();
+      renderDetailPill();
+    });
+
+    toast.querySelector('.lk-toast-close').addEventListener('click', dismissUndoToast);
+    document.body.appendChild(toast);
+
+    undoToastTimer = setTimeout(dismissUndoToast, 5500);
+  }
+
+  async function saveItem(itemData, opts) {
     const data = await chrome.storage.local.get(['items']);
     const items = data.items || {};
-    const existing = items[itemData.key] || {};
+    const existing = items[itemData.key] || null;
+    const prevSnapshot = existing ? { ...existing } : null;
+
+    const nextPrice = itemData.price || (existing && existing.price) || '';
+    const initialPrice = (existing && (existing.initialPrice || existing.price)) || nextPrice || '';
+    const priceChanged = Boolean(existing && existing.price && nextPrice && existing.price !== nextPrice);
+    const nextCollection = typeof itemData.collection === 'string'
+      ? itemData.collection.trim()
+      : ((existing && existing.collection) || '');
+
+    if (nextCollection) {
+      await ensureCollectionExists(nextCollection);
+    }
 
     const merged = {
       key: itemData.key,
-      url: itemData.url || existing.url,
-      domain: itemData.domain || existing.domain,
-      title: itemData.title || existing.title || 'Saved listing',
-      price: itemData.price || existing.price || '',
-      image: itemData.image || existing.image || '',
-      hidden: typeof itemData.hidden === 'boolean' ? itemData.hidden : Boolean(existing.hidden),
-      saved: typeof itemData.saved === 'boolean' ? itemData.saved : Boolean(existing.saved),
-      note: typeof itemData.note === 'string' ? itemData.note.trim() : (existing.note || ''),
-      createdAt: existing.createdAt || Date.now(),
+      url: itemData.url || (existing && existing.url),
+      domain: itemData.domain || (existing && existing.domain),
+      title: itemData.title || (existing && existing.title) || 'Saved listing',
+      price: nextPrice,
+      initialPrice,
+      priceUpdatedAt: priceChanged ? Date.now() : ((existing && existing.priceUpdatedAt) || undefined),
+      image: itemData.image || (existing && existing.image) || '',
+      collection: nextCollection,
+      hidden: typeof itemData.hidden === 'boolean' ? itemData.hidden : Boolean(existing && existing.hidden),
+      saved: typeof itemData.saved === 'boolean' ? itemData.saved : Boolean(existing && existing.saved),
+      note: typeof itemData.note === 'string' ? itemData.note.trim() : ((existing && existing.note) || ''),
+      createdAt: (existing && existing.createdAt) || Date.now(),
       updatedAt: Date.now()
     };
 
@@ -77,12 +173,36 @@
     await chrome.storage.local.set({ items });
     applyToAllCards();
     renderDetailPill();
+
+    if (opts && opts.showUndoOnHide && merged.hidden && !(prevSnapshot && prevSnapshot.hidden)) {
+      showUndoToast(merged.title, itemData.key, prevSnapshot);
+    }
+  }
+
+  async function recordObservedPrice(key, livePrice) {
+    if (!key || !livePrice) return;
+    if (observedPriceSynced.get(key) === livePrice) return;
+    observedPriceSynced.set(key, livePrice);
+
+    const data = await chrome.storage.local.get(['items']);
+    const items = data.items || {};
+    const existing = items[key];
+    if (!existing || existing.price === livePrice) return;
+
+    items[key] = {
+      ...existing,
+      initialPrice: existing.initialPrice || existing.price || livePrice,
+      price: livePrice,
+      priceUpdatedAt: Date.now()
+    };
+    state.items = items;
+    await chrome.storage.local.set({ items });
   }
 
   function isInsideChromeUi(el) {
     if (!el || !el.closest) return false;
     return Boolean(
-      el.closest('header, nav, footer, #lk-modal-backdrop, #lk-detail-pill, #lk-picker-banner, .lk-toolbar, .lk-note-badge')
+      el.closest('header, nav, footer, #lk-modal-backdrop, #lk-detail-pill, #lk-picker-banner, #lk-undo-toast, .lk-toolbar, .lk-note-badge, .lk-price-badge')
     );
   }
 
@@ -155,9 +275,9 @@
     }
     if (title.length > 140) title = title.slice(0, 137) + '...';
 
-    // Grab price without reading note badge text
+    // Grab price without reading note or price badge text
     const clone = card.cloneNode(true);
-    clone.querySelectorAll('.lk-toolbar, .lk-note-badge, .lk-hidden-banner').forEach((n) => n.remove());
+    clone.querySelectorAll('.lk-toolbar, .lk-note-badge, .lk-hidden-banner, .lk-price-badge').forEach((n) => n.remove());
     const price = Utils.extractPrice(clone.textContent || '');
 
     let image = '';
@@ -302,7 +422,8 @@
         const latest = cardMetaMap.get(card);
         if (!latest) return;
         const current = state.items[latest.key];
-        saveItem({ ...latest, hidden: !(current && current.hidden) });
+        const nextHidden = !(current && current.hidden);
+        saveItem({ ...latest, hidden: nextHidden }, { showUndoOnHide: nextHidden });
       }));
 
       toolbar.querySelector('.lk-btn-note').addEventListener('click', stopAndRun(() => {
@@ -322,6 +443,19 @@
     }
 
     renderCardState(card, meta);
+  }
+
+  function formatPriceChangeBadge(cmp) {
+    if (!cmp || !cmp.changed) return '';
+    if (cmp.direction === 'down') {
+      const pct = cmp.percent ? ` (-${cmp.percent}%)` : '';
+      return `↓ ${cmp.initialPrice} → ${cmp.currentPrice}${pct}`;
+    }
+    if (cmp.direction === 'up') {
+      const pct = cmp.percent ? ` (+${cmp.percent}%)` : '';
+      return `↑ ${cmp.initialPrice} → ${cmp.currentPrice}${pct}`;
+    }
+    return `Price: ${cmp.initialPrice} → ${cmp.currentPrice}`;
   }
 
   function renderCardState(card, meta) {
@@ -368,6 +502,30 @@
       }
     } else if (hiddenBanner) {
       hiddenBanner.remove();
+    }
+
+    // Track price changes on revisited tracked listings
+    if (item && meta.price && item.price && meta.price !== item.price) {
+      recordObservedPrice(item.key, meta.price);
+    }
+
+    const basePrice = item ? (item.initialPrice || item.price) : '';
+    const livePrice = (meta && meta.price) || (item && item.price) || '';
+    const priceCmp = item && typeof Utils.comparePrices === 'function'
+      ? Utils.comparePrices(basePrice, livePrice)
+      : null;
+
+    let priceBadge = card.querySelector(':scope > .lk-price-badge');
+    if (priceCmp && priceCmp.changed && !shouldCollapse) {
+      if (!priceBadge) {
+        priceBadge = document.createElement('div');
+        priceBadge.className = 'lk-price-badge';
+        card.appendChild(priceBadge);
+      }
+      priceBadge.className = `lk-price-badge lk-price-${priceCmp.direction}`;
+      priceBadge.textContent = formatPriceChangeBadge(priceCmp);
+    } else if (priceBadge) {
+      priceBadge.remove();
     }
 
     // Render note badge on card
@@ -492,6 +650,43 @@
           outline: 2px solid #2563eb;
           border-color: #2563eb;
         }
+        .collection-row {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          margin: 10px 0 4px;
+          font-size: 12px;
+          font-weight: 600;
+          color: #334155;
+        }
+        .collection-row select,
+        .collection-row input {
+          flex: 1;
+          border: 1px solid #cbd5e1;
+          border-radius: 8px;
+          padding: 5px 8px;
+          font-size: 12px;
+          color: #0f172a;
+          background: #ffffff;
+          font-family: inherit;
+        }
+        .new-list-row {
+          display: none;
+          margin: 6px 0 4px;
+        }
+        .new-list-row.visible {
+          display: flex;
+          gap: 6px;
+        }
+        .new-list-row input {
+          flex: 1;
+          border: 1px solid #cbd5e1;
+          border-radius: 8px;
+          padding: 6px 9px;
+          font-size: 12px;
+          color: #0f172a;
+          font-family: inherit;
+        }
         .toggles {
           display: flex;
           gap: 14px;
@@ -532,9 +727,23 @@
           <button class="close" type="button" aria-label="Close">✕</button>
         </div>
         <div class="chips">
-          ${PRESET_TAGS.map((t) => `<button type="button" class="chip" data-tag="${escapeHtml(t)}">+ ${escapeHtml(t)}</button>`).join('')}
+          ${getPresetTags().map((t) => `<button type="button" class="chip" data-tag="${escapeHtml(t)}">+ ${escapeHtml(t)}</button>`).join('')}
         </div>
         <textarea placeholder="Write your quick note (e.g. No parking, $1,500 dealer fee, Great layout)...">${escapeHtml(current.note || '')}</textarea>
+        <div class="collection-row">
+          <label for="lk-col-sel">List:</label>
+          <select id="lk-col-sel" class="sel-collection">
+            <option value="">No list</option>
+            ${Array.from(new Set([...getCollections(), ...(current.collection ? [current.collection] : [])]))
+              .sort((a, b) => a.localeCompare(b))
+              .map((c) => `<option value="${escapeHtml(c)}" ${current.collection === c ? 'selected' : ''}>${escapeHtml(c)}</option>`)
+              .join('')}
+            <option value="__new__">+ New list…</option>
+          </select>
+        </div>
+        <div class="new-list-row">
+          <input type="text" class="inp-new-list" placeholder="New list name (e.g. SF Apartments, Used Cars)" maxlength="40" />
+        </div>
         <div class="toggles">
           <label><input type="checkbox" class="chk-hide" ${current.hidden ? 'checked' : ''}> Hide listing</label>
           <label><input type="checkbox" class="chk-save" ${current.saved ? 'checked' : ''}> Shortlist ★</label>
@@ -550,8 +759,20 @@
     document.body.appendChild(backdrop);
 
     const textarea = shadow.querySelector('textarea');
+    const selCollection = shadow.querySelector('.sel-collection');
+    const newListRow = shadow.querySelector('.new-list-row');
+    const inpNewList = shadow.querySelector('.inp-new-list');
     const chkHide = shadow.querySelector('.chk-hide');
     const chkSave = shadow.querySelector('.chk-save');
+
+    selCollection.addEventListener('change', () => {
+      if (selCollection.value === '__new__') {
+        newListRow.classList.add('visible');
+        inpNewList.focus();
+      } else {
+        newListRow.classList.remove('visible');
+      }
+    });
 
     setTimeout(() => {
       textarea.focus();
@@ -579,17 +800,25 @@
     });
 
     shadow.querySelector('.btn-clear').addEventListener('click', async () => {
-      await saveItem({ ...meta, hidden: false, saved: false, note: '' });
+      await saveItem({ ...meta, hidden: false, saved: false, note: '', collection: '' });
       close();
     });
 
     const commitSave = async () => {
-      await saveItem({
-        ...meta,
-        note: textarea.value,
-        hidden: chkHide.checked,
-        saved: chkSave.checked
-      });
+      const chosenCollection = selCollection.value === '__new__'
+        ? inpNewList.value.trim()
+        : selCollection.value;
+      const shouldShowUndo = chkHide.checked && !current.hidden;
+      await saveItem(
+        {
+          ...meta,
+          note: textarea.value,
+          hidden: chkHide.checked,
+          saved: chkSave.checked,
+          collection: chosenCollection
+        },
+        { showUndoOnHide: shouldShowUndo }
+      );
       close();
     };
 
@@ -618,23 +847,36 @@
     }
 
     const currentPrice = Utils.extractPrice(document.body ? document.body.innerText.slice(0, 4000) : '');
+    if (currentPrice && item.price && currentPrice !== item.price) {
+      recordObservedPrice(item.key, currentPrice);
+    }
+
     const pill = existing || document.createElement('div');
     pill.id = 'lk-detail-pill';
 
     const statusTags = [];
     if (item.saved) statusTags.push('★ Shortlisted');
     if (item.hidden) statusTags.push('Hidden');
+    if (item.collection) statusTags.push(item.collection);
 
-    const priceDiffHtml =
-      item.price && currentPrice && item.price !== currentPrice
-        ? `<div class="lk-pill-price-diff">Price when saved: ${escapeHtml(item.price)} → Now: ${escapeHtml(currentPrice)}</div>`
-        : item.price
-          ? `<div class="lk-pill-price-diff">Saved price: ${escapeHtml(item.price)}</div>`
-          : '';
+    const basePrice = item.initialPrice || item.price || '';
+    const latestPrice = currentPrice || item.price || '';
+    const priceCmp = typeof Utils.comparePrices === 'function'
+      ? Utils.comparePrices(basePrice, latestPrice)
+      : null;
+
+    let priceDiffHtml = '';
+    if (priceCmp && priceCmp.changed) {
+      const arrow = priceCmp.direction === 'down' ? '↓ Price dropped: ' : priceCmp.direction === 'up' ? '↑ Price rose: ' : 'Price changed: ';
+      const pct = priceCmp.percent ? ` (${priceCmp.direction === 'down' ? '-' : '+'}${priceCmp.percent}%)` : '';
+      priceDiffHtml = `<div class="lk-pill-price-diff lk-price-${priceCmp.direction}">${arrow}${escapeHtml(priceCmp.initialPrice)} → ${escapeHtml(priceCmp.currentPrice)}${pct}</div>`;
+    } else if (latestPrice) {
+      priceDiffHtml = `<div class="lk-pill-price-diff">Saved price: ${escapeHtml(latestPrice)}</div>`;
+    }
 
     pill.innerHTML = `
       <div class="lk-pill-row">
-        <strong>RuleOut ${statusTags.length ? '• ' + statusTags.join(' • ') : ''}</strong>
+        <strong>RuleOut ${statusTags.length ? '• ' + escapeHtml(statusTags.join(' • ')) : ''}</strong>
         <button type="button" class="lk-btn" data-act="close" title="Minimize">✕</button>
       </div>
       ${priceDiffHtml}
@@ -655,7 +897,10 @@
     };
 
     pill.querySelector('[data-act="close"]').onclick = () => pill.remove();
-    pill.querySelector('[data-act="hide"]').onclick = () => saveItem({ ...meta, hidden: !item.hidden });
+    pill.querySelector('[data-act="hide"]').onclick = () => {
+      const nextHidden = !item.hidden;
+      saveItem({ ...meta, hidden: nextHidden }, { showUndoOnHide: nextHidden });
+    };
     pill.querySelector('[data-act="save"]').onclick = () => saveItem({ ...meta, saved: !item.saved });
     pill.querySelector('[data-act="note"]').onclick = () => openNoteModal(meta);
 
@@ -870,6 +1115,7 @@
               n.classList?.contains('lk-toolbar') ||
               n.classList?.contains('lk-note-badge') ||
               n.classList?.contains('lk-hidden-banner') ||
+              n.classList?.contains('lk-price-badge') ||
               n.id?.startsWith('lk-')
             )
           );

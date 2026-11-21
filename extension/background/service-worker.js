@@ -3,13 +3,118 @@ importScripts('../shared/site-registry.js', '../shared/listing-utils.js');
 const SCRIPT_ID = 'ruleout-universal-script';
 const CONTEXT_MENU_ID = 'ruleout-mark-listing';
 
+const DEFAULT_SETTINGS = {
+  hideMode: 'dim',
+  peekHidden: false,
+  showButtonsMode: 'hover',
+  syncEnabled: false,
+  collections: [],
+  presetTags: RuleOutUtils.DEFAULT_PRESET_TAGS
+};
+
+let syncPushTimer = null;
+let isApplyingSyncPull = false;
+
 async function getAllStorage() {
   const data = await chrome.storage.local.get(['items', 'settings', 'customSelectors']);
+  const mergedSettings = Object.assign({}, DEFAULT_SETTINGS, data.settings || {});
+  if (!Array.isArray(mergedSettings.collections)) mergedSettings.collections = [];
+  if (!Array.isArray(mergedSettings.presetTags) || mergedSettings.presetTags.length === 0) {
+    mergedSettings.presetTags = RuleOutUtils.DEFAULT_PRESET_TAGS.slice();
+  }
   return {
     items: data.items || {},
-    settings: Object.assign({ hideMode: 'dim', peekHidden: false, showButtonsMode: 'hover' }, data.settings || {}),
+    settings: mergedSettings,
     customSelectors: data.customSelectors || {}
   };
+}
+
+async function pushToChromeSync() {
+  if (!chrome.storage || !chrome.storage.sync) {
+    return { ok: false, error: 'Chrome sync storage is unavailable.' };
+  }
+  try {
+    const state = await getAllStorage();
+    const { chunks, meta } = RuleOutUtils.buildSyncChunks(state);
+    const existing = await chrome.storage.sync.get(null);
+    const staleKeys = Object.keys(existing).filter(
+      (k) => k.startsWith(RuleOutUtils.SYNC_CHUNK_PREFIX) && !(k in chunks)
+    );
+    await chrome.storage.sync.set(chunks);
+    if (staleKeys.length > 0) {
+      await chrome.storage.sync.remove(staleKeys);
+    }
+    return { ok: true, meta };
+  } catch (err) {
+    console.warn('RuleOut: failed pushing to chrome.storage.sync', err);
+    return { ok: false, error: String(err && err.message ? err.message : err) };
+  }
+}
+
+async function pullFromChromeSync() {
+  if (!chrome.storage || !chrome.storage.sync) {
+    return { ok: false, error: 'Chrome sync storage is unavailable.' };
+  }
+  try {
+    const rawSync = await chrome.storage.sync.get(null);
+    const parsed = RuleOutUtils.parseSyncChunks(rawSync);
+    if (!parsed) {
+      return { ok: true, empty: true };
+    }
+    const local = await getAllStorage();
+
+    // Merge items keeping the newest updatedAt per canonical key
+    const mergedItems = { ...local.items };
+    for (const [key, remoteItem] of Object.entries(parsed.items || {})) {
+      const localItem = mergedItems[key];
+      if (!localItem || (remoteItem.updatedAt || 0) > (localItem.updatedAt || 0)) {
+        mergedItems[key] = localItem && !remoteItem.image && localItem.image
+          ? { ...remoteItem, image: localItem.image }
+          : remoteItem;
+      }
+    }
+
+    const mergedCollections = Array.from(new Set([
+      ...(local.settings.collections || []),
+      ...((parsed.settings && parsed.settings.collections) || [])
+    ]));
+    const mergedSelectors = { ...local.customSelectors };
+    for (const [dom, sels] of Object.entries(parsed.customSelectors || {})) {
+      mergedSelectors[dom] = Array.from(new Set([...(mergedSelectors[dom] || []), ...(sels || [])]));
+    }
+
+    const mergedSettings = {
+      ...local.settings,
+      ...(parsed.settings || {}),
+      collections: mergedCollections
+    };
+
+    isApplyingSyncPull = true;
+    try {
+      await chrome.storage.local.set({
+        items: mergedItems,
+        settings: mergedSettings,
+        customSelectors: mergedSelectors
+      });
+    } finally {
+      isApplyingSyncPull = false;
+    }
+
+    return { ok: true, meta: parsed.meta, mergedCount: Object.keys(mergedItems).length };
+  } catch (err) {
+    console.warn('RuleOut: failed pulling from chrome.storage.sync', err);
+    return { ok: false, error: String(err && err.message ? err.message : err) };
+  }
+}
+
+function scheduleSyncPush() {
+  if (syncPushTimer) clearTimeout(syncPushTimer);
+  syncPushTimer = setTimeout(async () => {
+    const { settings } = await getAllStorage();
+    if (settings.syncEnabled) {
+      await pushToChromeSync();
+    }
+  }, 800);
 }
 
 async function syncRegisteredContentScripts() {
@@ -103,12 +208,20 @@ function setupContextMenu() {
 chrome.runtime.onInstalled.addListener(async () => {
   setupContextMenu();
   await syncRegisteredContentScripts();
+  const { settings } = await getAllStorage();
+  if (settings.syncEnabled) {
+    await pullFromChromeSync();
+  }
   await refreshActiveTabBadge();
 });
 
 chrome.runtime.onStartup.addListener(async () => {
   setupContextMenu();
   await syncRegisteredContentScripts();
+  const { settings } = await getAllStorage();
+  if (settings.syncEnabled) {
+    await pullFromChromeSync();
+  }
 });
 
 chrome.permissions.onAdded.addListener(syncRegisteredContentScripts);
@@ -160,8 +273,18 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
 });
 
 chrome.storage.onChanged.addListener(async (changes, area) => {
-  if (area === 'local' && changes.items) {
-    await refreshActiveTabBadge();
+  if (area === 'local') {
+    if (changes.items) {
+      await refreshActiveTabBadge();
+    }
+    if (!isApplyingSyncPull && (changes.items || changes.settings || changes.customSelectors)) {
+      scheduleSyncPush();
+    }
+  } else if (area === 'sync' && changes[RuleOutUtils.SYNC_META_KEY]) {
+    const { settings } = await getAllStorage();
+    if (settings.syncEnabled) {
+      await pullFromChromeSync();
+    }
   }
 });
 
@@ -175,6 +298,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === 'RULEOUT_ENSURE_INJECTED' && msg.tabId) {
     ensureInjected(msg.tabId).then((ok) => sendResponse({ ok }));
+    return true;
+  }
+
+  if (msg.type === 'RULEOUT_SYNC_PUSH') {
+    pushToChromeSync().then((res) => sendResponse(res));
+    return true;
+  }
+
+  if (msg.type === 'RULEOUT_SYNC_PULL') {
+    pullFromChromeSync().then((res) => sendResponse(res));
     return true;
   }
 
