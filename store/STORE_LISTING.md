@@ -51,7 +51,7 @@ Stop clicking the same bad apartment, salvage-title car, or overpriced product t
 
 ### Data Usage Disclosures
 - **Does RuleOut collect or transmit user data?** `No` (check none of the data collection boxes, and check the three certification boxes confirming no data sale/transfer/unrelated use).
-- **Privacy Policy URL:** `https://github.com/harsh-mr/Rule-Out/blob/main/PRIVACY.md`
+- **Privacy Policy URL:** `https://github.com/harsh-mr/Rule-Out/blob/main/PRIVACY.md` *(must be publicly reachable without login — make the repository public after merging to `main`, or host `PRIVACY.md` on GitHub Pages / a public Gist).*
 
 ---
 
