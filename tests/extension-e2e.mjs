@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -17,7 +17,8 @@ function findChromiumForExtensions() {
     return process.env.CHROME_EXT_BIN;
   }
 
-  // Prefer Playwright's Chrome for Testing / Chromium binaries (branded Chrome 137+ disables --load-extension)
+  // Prefer Playwright's Chrome for Testing / Chromium binaries (branded Chrome 137+ disables --load-extension
+  // and Ubuntu's /usr/bin/chromium-browser is a snap wrapper that hangs in headless CI)
   const searchRoots = ['/opt/ms-playwright', path.join(process.env.HOME || '', '.cache/ms-playwright')];
   for (const root of searchRoots) {
     if (!root || !fs.existsSync(root)) continue;
@@ -30,14 +31,6 @@ function findChromiumForExtensions() {
     }
   }
 
-  for (const bin of ['chromium', 'chromium-browser']) {
-    try {
-      const resolved = execFileSync('which', [bin], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-      if (resolved) return resolved;
-    } catch {
-      // Try next
-    }
-  }
   return null;
 }
 
@@ -53,6 +46,7 @@ const chrome = spawn(chromeBin, [
   '--headless=new',
   '--no-sandbox',
   '--disable-gpu',
+  '--disable-dev-shm-usage',
   '--remote-debugging-port=0',
   `--user-data-dir=${userDataDir}`,
   `--disable-extensions-except=${extPath}`,
@@ -60,10 +54,12 @@ const chrome = spawn(chromeBin, [
   'about:blank'
 ], { stdio: ['ignore', 'ignore', 'pipe'] });
 
+let stderrBuf = '';
 const cdpPort = await new Promise((resolve, reject) => {
-  const timer = setTimeout(() => reject(new Error('Chromium startup timeout')), 10000);
+  const timer = setTimeout(() => reject(new Error(`Chromium startup timeout. stderr: ${stderrBuf.slice(-400)}`)), 25000);
   chrome.stderr.on('data', (chunk) => {
-    const m = chunk.toString().match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/);
+    stderrBuf += chunk.toString();
+    const m = stderrBuf.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/);
     if (m) {
       clearTimeout(timer);
       resolve(m[1]);

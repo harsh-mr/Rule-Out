@@ -133,15 +133,18 @@ const chrome = spawn(findChromeBinary(), [
   '--headless=new',
   '--no-sandbox',
   '--disable-gpu',
+  '--disable-dev-shm-usage',
   '--remote-debugging-port=0',
   `--user-data-dir=${userDataDir}`,
   popupUrl
 ], { stdio: ['ignore', 'ignore', 'pipe'] });
 
+let stderrBuf = '';
 const cdpPort = await new Promise((resolve, reject) => {
-  const timer = setTimeout(() => reject(new Error('Chrome startup timeout')), 10000);
+  const timer = setTimeout(() => reject(new Error(`Chrome startup timeout. stderr: ${stderrBuf.slice(-400)}`)), 25000);
   chrome.stderr.on('data', (chunk) => {
-    const m = chunk.toString().match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/);
+    stderrBuf += chunk.toString();
+    const m = stderrBuf.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/);
     if (m) {
       clearTimeout(timer);
       resolve(m[1]);
