@@ -304,7 +304,7 @@
     return `<span class="price-delta changed">was ${escapeHtml(cmp.initialPrice)}</span>`;
   }
 
-  function renderItemRow(item, mode) {
+  function renderItemRow(item, mode, cachedCollections) {
     const div = document.createElement('div');
     div.className = 'item-card';
 
@@ -318,7 +318,7 @@
     const noteHtml = item.note ? `<div class="item-note">📝 ${escapeHtml(item.note)}</div>` : '';
 
     const isEditing = editingItemKey === item.key;
-    const collections = getAllCollections();
+    const collections = cachedCollections || getAllCollections();
     const editorHtml = isEditing
       ? `
         <div class="inline-editor">
@@ -450,7 +450,7 @@
     renderAll();
   }
 
-  function renderManageTab(allItems) {
+  function renderManageTab(allItems, allCollections) {
     // 1. Noted listings
     const noted = filterItems(allItems.filter((i) => i.note));
     const hNotes = document.createElement('div');
@@ -464,11 +464,13 @@
       empty.textContent = 'No notes yet. Click "Note" on any listing card or "+ Note URL" above.';
       els.listArea.appendChild(empty);
     } else {
-      noted.forEach((it) => els.listArea.appendChild(renderItemRow(it, 'notes')));
+      const frag = document.createDocumentFragment();
+      noted.forEach((it) => frag.appendChild(renderItemRow(it, 'notes', allCollections)));
+      els.listArea.appendChild(frag);
     }
 
     // 2. Collections (Lists)
-    const collections = getAllCollections();
+    const collections = allCollections || getAllCollections();
     const hCols = document.createElement('div');
     hCols.className = 'section-heading';
     hCols.textContent = `Shortlist Lists (${collections.length})`;
@@ -719,6 +721,7 @@
   function renderListArea() {
     els.listArea.innerHTML = '';
     const allItems = Object.values(state.items);
+    const allCollections = getAllCollections();
 
     if (currentTabKey === 'saved') {
       els.searchWrap.style.display = 'flex';
@@ -727,7 +730,9 @@
         els.listArea.innerHTML = `<div class="empty-state"><strong>No saved listings yet.</strong><br/>Enable RuleOut on any shopping, car, apartment, or job site and click <b>Save</b> on listings you want to compare.</div>`;
         return;
       }
-      saved.forEach((it) => els.listArea.appendChild(renderItemRow(it, 'saved')));
+      const frag = document.createDocumentFragment();
+      saved.forEach((it) => frag.appendChild(renderItemRow(it, 'saved', allCollections)));
+      els.listArea.appendChild(frag);
       return;
     }
 
@@ -738,12 +743,14 @@
         els.listArea.innerHTML = `<div class="empty-state"><strong>No hidden listings yet.</strong><br/>Click <b>Hide</b> on junk listings you never want to click twice.</div>`;
         return;
       }
-      hidden.forEach((it) => els.listArea.appendChild(renderItemRow(it, 'hidden')));
+      const frag = document.createDocumentFragment();
+      hidden.forEach((it) => frag.appendChild(renderItemRow(it, 'hidden', allCollections)));
+      els.listArea.appendChild(frag);
       return;
     }
 
     els.searchWrap.style.display = 'flex';
-    renderManageTab(allItems);
+    renderManageTab(allItems, allCollections);
   }
 
   async function renderAll() {

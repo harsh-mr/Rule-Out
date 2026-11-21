@@ -55,7 +55,7 @@
     // 1. E-COMMERCE & GENERAL MARKETPLACES
     // =========================================================================
     site('Amazon', 'ecommerce', ['amazon.*'],
-      '[data-component-type="s-search-result"], [data-asin]:not([data-asin=""])[class*="s-result-item"], .a-carousel-card',
+      '[data-component-type="s-search-result"], [data-asin]:not([data-asin=""])[class*="s-result-item"], li.a-carousel-card [data-asin]:not([data-asin=""])',
       [{
         path: /\/(?:dp|gp\/product|gp\/aw\/d|exec\/obidos\/ASIN)\/([A-Z0-9]{10})/i,
         prefix: 'asin',
@@ -127,7 +127,7 @@
       [{ path: /\/offer\/buy\/(\d+)/i, prefix: 'offer' }, { path: /\/([^/]+\/\d{4,})\/?$/i, prefix: 'item' }]
     ),
     site('Flipkart', 'ecommerce', ['flipkart.com'],
-      '[data-id], ._1AtVbE div[data-id], .cPHDOP > div',
+      'div[data-id]',
       [{
         path: /\/p\/(itm[a-z0-9]+)/i,
         prefix: 'itm',

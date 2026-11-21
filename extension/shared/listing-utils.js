@@ -217,6 +217,53 @@
     'Top pick'
   ];
 
+  const CURRENCY_CODE_TO_SYMBOL = {
+    USD: '$',
+    'US$': '$',
+    INR: '₹',
+    EUR: '€',
+    GBP: '£',
+    JPY: '¥',
+    KRW: '₩',
+    RUB: '₽',
+    THB: '฿',
+    PHP: '₱',
+    VND: '₫',
+    BRL: 'R$',
+    CAD: 'CA$',
+    'C$': 'CA$',
+    AUD: 'A$',
+    SGD: 'S$',
+    NZD: 'NZ$',
+    HKD: 'HK$',
+    MXN: 'MX$'
+  };
+
+  const SYMBOL_CURRENCIES = new Set(Object.values(CURRENCY_CODE_TO_SYMBOL));
+
+  /**
+   * Formats a numeric amount and ISO currency code (e.g. from JSON-LD or meta tags)
+   * into a consistent price snapshot string.
+   */
+  function formatStructuredPrice(amount, currencyCode) {
+    if (amount === null || amount === undefined || amount === '') return '';
+    const num = typeof amount === 'number'
+      ? amount
+      : Number.parseFloat(String(amount).replace(/,/g, '').trim());
+    if (!Number.isFinite(num) || num <= 0) return '';
+
+    const code = String(currencyCode || '').trim().toUpperCase();
+    if (!code) return '';
+    const sym = CURRENCY_CODE_TO_SYMBOL[code] || code;
+    const isInt = Number.isInteger(num);
+    const formatted = new Intl.NumberFormat(code === 'INR' ? 'en-IN' : 'en-US', {
+      maximumFractionDigits: isInt ? 0 : 2,
+      minimumFractionDigits: isInt ? 0 : 2
+    }).format(num);
+
+    return SYMBOL_CURRENCIES.has(sym) ? `${sym}${formatted}` : `${sym} ${formatted}`;
+  }
+
   /**
    * Parses a formatted price string into numeric amount, normalized currency, and period suffix.
    */
@@ -237,12 +284,14 @@
     let currency = '';
     const prefixCur = working.match(/^((?:US|CA|AU|NZ|HK|MX|SG)\$|R\$|A\$|C\$|S\$|[$£€¥₹₩₽฿₱₫]|(?:Rp|RM|CHF|AED|SAR|USD|EUR|GBP|CAD|AUD|INR|JPY|KRW|SGD|NZD|ZAR))\s*/i);
     if (prefixCur) {
-      currency = prefixCur[1].toUpperCase();
+      const rawCur = prefixCur[1].toUpperCase();
+      currency = CURRENCY_CODE_TO_SYMBOL[rawCur] || rawCur;
       working = working.slice(prefixCur[0].length).trim();
     } else {
       const suffixCur = working.match(/\s*(€|£|₽|zł|kr)$/i);
       if (suffixCur) {
-        currency = suffixCur[1].toLowerCase();
+        const rawCur = suffixCur[1];
+        currency = CURRENCY_CODE_TO_SYMBOL[rawCur.toUpperCase()] || rawCur.toLowerCase();
         working = working.slice(0, suffixCur.index).trim();
       }
     }
@@ -508,6 +557,7 @@
     normalizeListingUrl,
     getSiteInfo,
     extractPrice,
+    formatStructuredPrice,
     parsePriceAmount,
     comparePrices,
     toOriginPattern,

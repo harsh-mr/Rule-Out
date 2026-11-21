@@ -316,6 +316,24 @@ test('parsePriceAmount and comparePrices detect drops and increases across inter
   assert.equal(Utils.comparePrices('$18,950', '$18,950'), null);
 });
 
+test('parsePriceAmount, comparePrices, and formatStructuredPrice normalize ISO currency codes to symbols', () => {
+  assert.equal(Utils.comparePrices('₹69,999', 'INR 69999'), null);
+  const inrDrop = Utils.comparePrices('₹69,999', 'INR 59,999');
+  assert.equal(inrDrop.changed, true);
+  assert.equal(inrDrop.direction, 'down');
+  assert.equal(inrDrop.percent, 14);
+
+  assert.equal(Utils.comparePrices('USD 100', '$100'), null);
+  const eurDrop = Utils.comparePrices('EUR 200', '180 €');
+  assert.equal(eurDrop.changed, true);
+  assert.equal(eurDrop.direction, 'down');
+
+  assert.equal(Utils.formatStructuredPrice(69999, 'INR'), '₹69,999');
+  assert.equal(Utils.formatStructuredPrice(1299.99, 'USD'), '$1,299.99');
+  assert.equal(Utils.formatStructuredPrice(249, 'EUR'), '€249');
+  assert.equal(Utils.formatStructuredPrice(0, 'USD'), '');
+});
+
 test('buildSyncChunks and parseSyncChunks round-trip cleanly and respect quota limits', () => {
   const sample = {
     settings: { hideMode: 'collapse', syncEnabled: true, collections: ['Cars', 'Apts'], presetTags: ['Top pick'] },
