@@ -8,7 +8,8 @@
     "test": "node tests/run-tests.mjs",
     "test:browser": "node tests/browser-smoke.mjs",
     "test:popup": "node tests/popup-smoke.mjs",
-    "test:all": "npm run test && npm run test:browser && npm run test:popup",
+    "test:e2e": "node tests/extension-e2e.mjs",
+    "test:all": "npm run test && npm run test:browser && npm run test:popup && npm run test:e2e",
     "build:zip": "node scripts/package-extension.mjs",
     "generate:assets": "node scripts/generate-store-assets.mjs"
   },
