@@ -364,6 +364,10 @@ test('manifest.json and all referenced extension assets exist and are valid', ()
   assert.ok(manifest.name.length <= 75, `Manifest name exceeds 75 chars (${manifest.name.length})`);
   assert.ok(manifest.short_name.length <= 12, `Manifest short_name exceeds 12 chars (${manifest.short_name.length})`);
   assert.ok(manifest.description.length <= 132, `Manifest description exceeds 132 chars (${manifest.description.length})`);
+  assert.ok(
+    Array.isArray(manifest.optional_host_permissions) && manifest.optional_host_permissions.includes('*://*/*'),
+    'optional_host_permissions must include *://*/* so Chrome allows requesting *://*.domain/* origin patterns'
+  );
   assert.ok(fs.existsSync(path.join(root, manifest.background.service_worker)));
   assert.ok(fs.existsSync(path.join(root, manifest.action.default_popup)));
   assert.ok(fs.existsSync(path.join(root, 'shared/site-registry.js')));

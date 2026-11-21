@@ -28,6 +28,9 @@ jobs:
       - name: Run headless Chromium popup UI smoke tests
         run: npm run test:popup
 
+      - name: Run real unpacked-extension E2E tests
+        run: npm run test:e2e
+
       - name: Package Chrome extension zip
         run: npm run build:zip
 

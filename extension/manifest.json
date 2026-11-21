@@ -29,7 +29,6 @@
     "contextMenus"
   ],
   "optional_host_permissions": [
-    "https://*/*",
-    "http://*/*"
+    "*://*/*"
   ]
 }
