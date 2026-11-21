@@ -224,7 +224,27 @@ chrome.runtime.onStartup.addListener(async () => {
   }
 });
 
-chrome.permissions.onAdded.addListener(syncRegisteredContentScripts);
+chrome.permissions.onAdded.addListener(async (added) => {
+  await syncRegisteredContentScripts();
+  const addedOrigins = (added && Array.isArray(added.origins)) ? added.origins : [];
+  if (addedOrigins.length === 0) return;
+
+  try {
+    const matchingTabs = await chrome.tabs.query({ url: addedOrigins });
+    for (const tab of matchingTabs) {
+      if (tab && tab.id) {
+        const injected = await ensureInjected(tab.id);
+        if (injected) {
+          chrome.tabs.sendMessage(tab.id, { type: 'RULEOUT_REAPPLY' }).catch(() => {});
+        }
+        await updateBadgeForTab(tab);
+      }
+    }
+  } catch (err) {
+    console.warn('RuleOut: failed injecting into newly permitted tabs', err);
+  }
+});
+
 chrome.permissions.onRemoved.addListener(syncRegisteredContentScripts);
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {

@@ -44,7 +44,7 @@ Stop clicking the same bad apartment, salvage-title car, or overpriced product t
 | `activeTab` | Allows RuleOut to inspect the active tab's URL in the popup, inject controls when the user clicks **+ Note URL** or **Pick Card**, and handle the right-click context menu action without requiring blanket host permissions. |
 | `scripting` | Dynamically registers and injects RuleOut's content script and stylesheet only on websites the user has explicitly enabled via `optional_host_permissions`, and injects on demand for user-initiated actions. |
 | `contextMenus` | Adds a single right-click menu item ("RuleOut: Hide / Note / Save this listing") on links and pages so users can mark any listing even on non-card layouts. |
-| `optional_host_permissions` (`https://*/*`, `http://*/*`) | Used strictly on an opt-in, per-domain basis when the user clicks **Enable on [site]** in the popup. No website is accessed automatically on install, and any enabled site can be revoked with one click. |
+| `optional_host_permissions` (`*://*/*`) | Used strictly on an opt-in, per-domain basis when the user clicks **Enable on [site]** in the popup. No website is accessed automatically on install, and any enabled site can be revoked with one click. |
 
 ### Remote Code
 - **Are you using remote code?** `No` — all scripts (`site-registry.js`, `listing-utils.js`, `content.js`, `popup.js`, `service-worker.js`) are bundled inside the extension package.

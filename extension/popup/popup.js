@@ -186,10 +186,15 @@
 
       document.getElementById('btn-pick-card').onclick = startPickerFlow;
       document.getElementById('btn-disable-site').onclick = async () => {
-        await chrome.permissions.remove({ origins: [pattern] });
-        await chrome.runtime.sendMessage({ type: 'RULEOUT_SYNC_SCRIPTS' });
-        await refreshState();
-        await renderAll();
+        try {
+          await chrome.permissions.remove({ origins: [pattern] });
+          await chrome.runtime.sendMessage({ type: 'RULEOUT_SYNC_SCRIPTS' });
+          await refreshState();
+          await renderAll();
+          showStatus(`Disabled RuleOut on ${domain}.`);
+        } catch (err) {
+          showStatus(`Could not disable ${domain}: ${(err && err.message) || err}`, true);
+        }
       };
     } else {
       els.siteActions.innerHTML = `<button type="button" class="btn-primary" id="btn-enable-site">Enable on ${escapeHtml(domain)}</button>`;
@@ -198,12 +203,21 @@
         : 'Privacy-first: RuleOut only runs on websites you explicitly enable.';
 
       document.getElementById('btn-enable-site').onclick = async () => {
-        const granted = await chrome.permissions.request({ origins: [pattern] });
-        if (granted) {
-          await chrome.runtime.sendMessage({ type: 'RULEOUT_SYNC_SCRIPTS' });
-          await ensureInjectedOnActiveTab();
-          await refreshState();
-          await renderAll();
+        try {
+          const granted = await chrome.permissions.request({ origins: [pattern] });
+          if (granted) {
+            await chrome.runtime.sendMessage({ type: 'RULEOUT_SYNC_SCRIPTS' });
+            await ensureInjectedOnActiveTab();
+            await refreshState();
+            await renderAll();
+            showStatus(`Enabled RuleOut on ${domain}!`);
+          } else {
+            els.siteHint.textContent = `Permission was not granted for ${domain}. Click Enable to try again.`;
+          }
+        } catch (err) {
+          const msg = (err && err.message) || String(err);
+          els.siteHint.textContent = `Could not enable on ${domain}: ${msg}`;
+          showStatus(`Permission error: ${msg}`, true);
         }
       };
     }
