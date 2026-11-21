@@ -57,11 +57,16 @@
   </nav>
 
   <div class="search-wrap" id="search-wrap">
-    <input type="search" id="search-input" placeholder="Search title, note, price, or site..." />
-    <select id="filter-domain">
+    <input type="search" id="search-input" placeholder="Search title, note, price, list, or site..." />
+    <select id="filter-domain" title="Filter by website">
       <option value="">All sites</option>
     </select>
+    <select id="filter-collection" title="Filter by list" hidden>
+      <option value="">All lists</option>
+    </select>
   </div>
+
+  <div class="status-banner" id="status-banner" hidden></div>
 
   <main class="list-area" id="list-area"></main>
 

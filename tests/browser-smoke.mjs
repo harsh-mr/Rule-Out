@@ -1,8 +1,21 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+
+function findChromeBinary() {
+  if (process.env.CHROME_BIN) return process.env.CHROME_BIN;
+  for (const bin of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']) {
+    try {
+      const resolved = execFileSync('which', [bin], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      if (resolved) return resolved;
+    } catch {
+      // Try next candidate
+    }
+  }
+  throw new Error('Could not locate a Chrome or Chromium binary. Set CHROME_BIN to override.');
+}
 
 const rootDir = path.resolve('.');
 const demoHtml = fs.readFileSync(path.join(rootDir, 'demo/demo-listings.html'), 'utf8');
@@ -23,7 +36,7 @@ const demoUrl = `http://127.0.0.1:${port}/search`;
 
 // 2. Launch headless Chromium with remote debugging
 const userDataDir = fs.mkdtempSync('/tmp/ruleout-chrome-');
-const chrome = spawn('google-chrome', [
+const chrome = spawn(findChromeBinary(), [
   '--headless=new',
   '--no-sandbox',
   '--disable-gpu',
@@ -32,25 +45,22 @@ const chrome = spawn('google-chrome', [
   demoUrl
 ], { stdio: ['ignore', 'ignore', 'pipe'] });
 
-let wsUrl = '';
-await new Promise((resolve, reject) => {
+const cdpPort = await new Promise((resolve, reject) => {
   const timer = setTimeout(() => reject(new Error('Chrome startup timeout')), 10000);
   chrome.stderr.on('data', (chunk) => {
-    const m = chunk.toString().match(/DevTools listening on (ws:\/\/[^\s]+)/);
+    const m = chunk.toString().match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/);
     if (m) {
       clearTimeout(timer);
-      resolve();
+      resolve(m[1]);
     }
   });
 });
 
 // Find target page WebSocket URL
-const portMatch = fs.readFileSync(path.join(userDataDir, 'DevToolsActivePort'), 'utf8').trim().split('\n');
-const cdpPort = portMatch[0];
 const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
 const pageTarget = targets.find((t) => t.type === 'page');
 assert.ok(pageTarget, 'Expected a page target');
-wsUrl = pageTarget.webSocketDebuggerUrl;
+const wsUrl = pageTarget.webSocketDebuggerUrl;
 
 const ws = new WebSocket(wsUrl);
 await new Promise((resolve) => ws.addEventListener('open', resolve));
@@ -75,14 +85,29 @@ function cdp(method, params = {}) {
 async function evalJs(expression) {
   const res = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
   if (res.exceptionDetails) {
-    throw new Error(`Page JS error: ${res.exceptionDetails.text}`);
+    const detail = res.exceptionDetails.exception?.description || res.exceptionDetails.text;
+    throw new Error(`Page JS error: ${detail}`);
   }
   return res.result.value;
 }
 
+async function waitFor(expression, timeoutMs = 6000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const ok = await evalJs(expression);
+      if (ok) return true;
+    } catch {
+      // Page may still be navigating
+    }
+    await new Promise((r) => setTimeout(r, 80));
+  }
+  throw new Error(`Timed out waiting for: ${expression}`);
+}
+
 try {
   // Wait for demo cards to render
-  await new Promise((r) => setTimeout(r, 400));
+  await waitFor('document.readyState === "complete" && document.querySelectorAll(".card").length >= 4');
 
   // Helper to inject mocked chrome.storage.local + RuleOut scripts (with optional persisted store)
   async function injectRuleOut(initialStore) {
@@ -154,12 +179,34 @@ try {
   assert.equal(cardCount, 4, 'Should auto-detect all 4 initial listing cards');
   console.log(`✓ Auto-detected ${cardCount} listing cards on demo page`);
 
-  // Click Hide on the 2nd card (Rebuilt Title Civic)
+  // Click Hide on the 2nd card (Rebuilt Title Civic) and verify Undo toast
   await evalJs('document.querySelectorAll(".lk-card-host")[1].querySelector(".lk-btn-hide").click()');
   await new Promise((r) => setTimeout(r, 120));
-  const isDimmed = await evalJs('document.querySelectorAll(".lk-card-host")[1].classList.contains("lk-card-dimmed")');
-  assert.equal(isDimmed, true, 'Hidden card should receive lk-card-dimmed class');
-  console.log('✓ Hide button dims listing card and updates toolbar');
+  const hideCheck = await evalJs(`
+    (() => ({
+      isDimmed: document.querySelectorAll('.lk-card-host')[1].classList.contains('lk-card-dimmed'),
+      hasToast: Boolean(document.getElementById('lk-undo-toast'))
+    }))()
+  `);
+  assert.equal(hideCheck.isDimmed, true, 'Hidden card should receive lk-card-dimmed class');
+  assert.equal(hideCheck.hasToast, true, 'Hiding a card should show undo toast');
+  console.log('✓ Hide button dims listing card and displays Undo toast');
+
+  // Click Undo on the toast, verify it restores, then Hide again for reload persistence check
+  const afterUndo = await evalJs(`
+    (async () => {
+      document.querySelector('#lk-undo-toast .lk-toast-undo').click();
+      await new Promise((r) => setTimeout(r, 120));
+      const restored = !document.querySelectorAll('.lk-card-host')[1].classList.contains('lk-card-dimmed');
+      document.querySelectorAll('.lk-card-host')[1].querySelector('.lk-btn-hide').click();
+      await new Promise((r) => setTimeout(r, 120));
+      const reHidden = document.querySelectorAll('.lk-card-host')[1].classList.contains('lk-card-dimmed');
+      return { restored, reHidden };
+    })()
+  `);
+  assert.equal(afterUndo.restored, true, 'Clicking Undo should immediately unhide the listing');
+  assert.equal(afterUndo.reHidden, true, 'Card should hide again cleanly after undo');
+  console.log('✓ Undo toast restores accidentally hidden listing cleanly');
 
   // Click Save on the 1st card
   await evalJs('document.querySelectorAll(".lk-card-host")[0].querySelector(".lk-btn-save").click()');
@@ -168,21 +215,32 @@ try {
   assert.equal(saveText, 'Saved ★');
   console.log('✓ Save button shortlists listing card');
 
-  // Open Note modal on 1st card, click a preset chip, and save
+  // Open Note modal on 1st card, click a preset chip, create a new collection, and save
   await evalJs('document.querySelectorAll(".lk-card-host")[0].querySelector(".lk-btn-note").click()');
   await new Promise((r) => setTimeout(r, 100));
-  const noteBadgeText = await evalJs(`
+  const noteModalResult = await evalJs(`
     (async () => {
       const host = document.querySelector('#lk-modal-backdrop > div');
       const shadow = host.shadowRoot;
       shadow.querySelector('.chip[data-tag="Top pick"]').click();
+      const sel = shadow.querySelector('.sel-collection');
+      sel.value = '__new__';
+      sel.dispatchEvent(new Event('change'));
+      shadow.querySelector('.inp-new-list').value = 'Used Cars';
       shadow.querySelector('.btn-save').click();
       await new Promise((r) => setTimeout(r, 150));
-      return document.querySelectorAll('.lk-card-host')[0].querySelector('.lk-note-text').textContent;
+      const key = document.querySelectorAll('.lk-card-host')[0].dataset.lkKey;
+      return {
+        noteText: document.querySelectorAll('.lk-card-host')[0].querySelector('.lk-note-text').textContent,
+        collection: window.__ruleOutMockStore.items[key]?.collection,
+        collections: window.__ruleOutMockStore.settings?.collections
+      };
     })()
   `);
-  assert.match(noteBadgeText, /Top pick/);
-  console.log(`✓ Shadow DOM note modal saved note: "${noteBadgeText}"`);
+  assert.match(noteModalResult.noteText, /Top pick/);
+  assert.equal(noteModalResult.collection, 'Used Cars');
+  assert.ok(noteModalResult.collections.includes('Used Cars'));
+  console.log(`✓ Shadow DOM note modal saved note "${noteModalResult.noteText}" and collection "Used Cars"`);
 
   // Test infinite scroll / Load More MutationObserver
   await evalJs('document.getElementById("btn-load-more").click()');
@@ -241,23 +299,39 @@ try {
     })()
   `);
   assert.match(spaPillText, /Shortlisted/);
+  assert.match(spaPillText, /Used Cars/);
   assert.match(spaPillText, /Top pick/);
-  console.log('✓ SPA pushState navigation automatically renders detail reminder pill');
+  console.log('✓ SPA pushState navigation automatically renders detail reminder pill with list & note');
 
-  // Test full page refresh / re-search with different query params using persisted storage
+  // Test full page refresh / re-search with different query params + simulated price drop
   const persistedStore = await evalJs('window.__ruleOutMockStore');
   await cdp('Page.navigate', { url: `http://127.0.0.1:${port}/search?q=honda&page=3&sort=price&utm_source=again` });
   await new Promise((r) => setTimeout(r, 450));
+
+  // Simulate seller dropping price on card 0 before RuleOut scans on revisit
+  await evalJs(`
+    (() => {
+      const priceEl = document.querySelector('.card .price');
+      if (priceEl) priceEl.textContent = '$16,950';
+    })()
+  `);
   await injectRuleOut(persistedStore);
+  await new Promise((r) => setTimeout(r, 150));
 
   const afterReload = await evalJs(`
     (() => {
       const cards = document.querySelectorAll('.lk-card-host');
+      const badge = cards[0]?.querySelector('.lk-price-badge');
+      const key0 = cards[0]?.dataset.lkKey;
       return {
         count: cards.length,
         card0Save: cards[0]?.querySelector('.lk-btn-save')?.textContent,
         card0Note: cards[0]?.querySelector('.lk-note-text')?.textContent,
-        card1Dimmed: cards[1]?.classList.contains('lk-card-dimmed')
+        card1Dimmed: cards[1]?.classList.contains('lk-card-dimmed'),
+        priceBadgeText: badge ? badge.textContent : '',
+        priceBadgeIsDown: badge ? badge.classList.contains('lk-price-down') : false,
+        storedInitialPrice: window.__ruleOutMockStore.items[key0]?.initialPrice,
+        storedCurrentPrice: window.__ruleOutMockStore.items[key0]?.price
       };
     })()
   `);
@@ -265,12 +339,41 @@ try {
   assert.equal(afterReload.card0Save, 'Saved ★');
   assert.match(afterReload.card0Note, /Top pick/);
   assert.equal(afterReload.card1Dimmed, true);
-  console.log('✓ Hidden, Saved, and Note states persist cleanly across full page reload & new search query');
+  assert.equal(afterReload.priceBadgeIsDown, true, 'Price drop should render green lk-price-down badge');
+  assert.match(afterReload.priceBadgeText, /\$16,950/);
+  assert.notEqual(afterReload.storedInitialPrice, afterReload.storedCurrentPrice);
+  console.log(`✓ Persisted states & price-drop badge verified across reload: "${afterReload.priceBadgeText}"`);
 
   console.log('\nAll browser integration checks passed!');
 } finally {
-  ws.close();
-  chrome.kill('SIGKILL');
+  try {
+    await cdp('Browser.close');
+  } catch {
+    // ignore
+  }
+  try {
+    ws.close();
+  } catch {
+    // ignore
+  }
+  const exited = new Promise((resolve) => {
+    if (chrome.exitCode !== null || chrome.killed) {
+      resolve();
+      return;
+    }
+    chrome.once('exit', resolve);
+    setTimeout(resolve, 3000);
+  });
+  if (chrome.exitCode === null) chrome.kill('SIGTERM');
+  await exited;
+  if (chrome.exitCode === null) {
+    chrome.kill('SIGKILL');
+    await new Promise((r) => setTimeout(r, 150));
+  }
   server.close();
-  fs.rmSync(userDataDir, { recursive: true, force: true });
+  try {
+    fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
+  } catch {
+    // Best-effort temp cleanup
+  }
 }

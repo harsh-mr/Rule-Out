@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-package:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run unit tests
+        run: npm run test
+
+      - name: Run headless Chromium content-script smoke tests
+        run: npm run test:browser
+
+      - name: Run headless Chromium popup UI smoke tests
+        run: npm run test:popup
+
+      - name: Package Chrome extension zip
+        run: npm run build:zip
+
+      - name: Upload extension package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ruleout-chrome-extension
+          path: dist/*.zip
+          retention-days: 14
