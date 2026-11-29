@@ -11,7 +11,8 @@
     "test:e2e": "node tests/extension-e2e.mjs",
     "test:all": "npm run test && npm run test:browser && npm run test:popup && npm run test:e2e",
     "build:zip": "node scripts/package-extension.mjs",
-    "generate:assets": "node scripts/generate-store-assets.mjs"
+    "generate:assets": "node scripts/generate-store-assets.mjs",
+    "generate:video": "python3 scripts/record-demo-video.py"
   },
   "engines": {
     "node": ">=20"
