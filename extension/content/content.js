@@ -623,12 +623,21 @@
         <button type="button" class="lk-btn lk-btn-save" title="Save to shortlist">Save</button>
       `;
 
-      const stopAndRun = (fn) => (e) => {
+      const stopOnly = (e) => {
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
+      };
+
+      const stopAndRun = (fn) => (e) => {
+        stopOnly(e);
         fn();
       };
+
+      // Prevent host sites that listen on pointerdown/mousedown/mouseup/click from navigating away
+      for (const evt of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'auxclick', 'click']) {
+        toolbar.addEventListener(evt, stopOnly);
+      }
 
       toolbar.querySelector('.lk-btn-hide').addEventListener('click', stopAndRun(() => {
         const latest = cardMetaMap.get(card);

@@ -12,7 +12,8 @@
     "test:all": "npm run test && npm run test:browser && npm run test:popup && npm run test:e2e",
     "build:zip": "node scripts/package-extension.mjs",
     "generate:assets": "node scripts/generate-store-assets.mjs",
-    "generate:video": "python3 scripts/record-demo-video.py"
+    "generate:video": "python3 scripts/record-demo-video.py",
+    "generate:demos": "python3 scripts/record-multi-site-demos.py"
   },
   "engines": {
     "node": ">=20"
