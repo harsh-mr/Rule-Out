@@ -722,10 +722,11 @@ def main():
         gif_out = OUT_DIR / "ruleout-demo.gif"
         palette_png = tmp_dir / "palette.png"
 
-        # Trim initial Airbnb loading seconds so video opens immediately on live Airbnb cards!
+        # Trim initial Airbnb loading seconds and encode at snappy 2x speed (~15s total)
         subprocess.run(
             [
                 "ffmpeg", "-y", "-ss", f"{trim_start_sec:.2f}", "-i", str(video_path),
+                "-filter:v", "setpts=0.5*PTS",
                 "-c:v", "libx264", "-preset", "slow", "-crf", "20",
                 "-pix_fmt", "yuv420p", "-r", "30", "-movflags", "+faststart",
                 str(mp4_out),
@@ -735,8 +736,8 @@ def main():
             stderr=subprocess.PIPE,
         )
 
-        # Two-pass palette-optimized GIF (960x600 @ 12fps)
-        vf_base = "fps=12,scale=960:-1:flags=lanczos"
+        # Two-pass palette-optimized GIF (960x600 @ 14fps)
+        vf_base = "fps=14,scale=960:-1:flags=lanczos"
         subprocess.run(
             ["ffmpeg", "-y", "-i", str(mp4_out), "-vf", f"{vf_base},palettegen=stats_mode=diff", str(palette_png)],
             check=True,
